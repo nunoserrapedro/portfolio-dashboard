@@ -26,6 +26,7 @@ declare global {
 
 export const SCOPES: string[] = [
   'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/drive.metadata.readonly',
 ];
 
 const CLIENT_ID_STORAGE_KEY = 'portfolio_dashboard_google_client_id';

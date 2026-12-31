@@ -23,8 +23,10 @@ import {
 import {
   getSavedSpreadsheetId,
   saveSpreadsheetId,
+  DriveSpreadsheet,
   PortfolioData,
   SheetCellUpdate,
+  findPortfolioSpreadsheets,
   fetchPortfolioFromSheet,
   applySheetUpdates,
 } from './services/portfolioSheets';
@@ -69,6 +71,8 @@ export default function App() {
   );
   const [clientIdInput, setClientIdInput] = useState<string>(() => resolveClientId());
   const [spreadsheetInput, setSpreadsheetInput] = useState<string>(() => getSavedSpreadsheetId());
+  const [showManualSheet, setShowManualSheet] = useState<boolean>(false);
+  const [availableSheets, setAvailableSheets] = useState<DriveSpreadsheet[]>([]);
   const [data, setData] = useState<PortfolioData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [needsAuth, setNeedsAuth] = useState<boolean>(true);
@@ -105,22 +109,45 @@ export default function App() {
   }, [clientIdInput]);
 
   const syncSheet = useCallback(
-    async (interactive: boolean) => {
-      const sheetId = extractSpreadsheetId(spreadsheetInput);
+    async (interactive: boolean, overrideSheetId?: string) => {
       const activeClientId = clientIdInput.trim();
-      if (!sheetId || !isClientIdConfigured(activeClientId)) {
+      if (!isClientIdConfigured(activeClientId)) {
         if (interactive) {
-          setErrorMsg('Please enter both your Google OAuth Client ID and Google Sheet URL or ID.');
+          setErrorMsg('Please enter your Google OAuth Client ID.');
         }
         return;
       }
 
       saveClientId(activeClientId);
-      saveSpreadsheetId(sheetId);
       setLoading(true);
       setErrorMsg(null);
       try {
-        const fresh = await fetchPortfolioFromSheet(sheetId, {
+        let targetSheetId = extractSpreadsheetId(overrideSheetId ?? spreadsheetInput);
+
+        // Auto-discover Portfolio spreadsheet via Google Drive metadata if none saved yet
+        if (!targetSheetId) {
+          const sheets = await findPortfolioSpreadsheets({
+            interactive,
+            clientId: activeClientId,
+          });
+          setAvailableSheets(sheets);
+          setNeedsAuth(false);
+
+          const bestMatch = sheets.find((s) => s.name.toLowerCase().includes('portfolio'));
+          if (bestMatch) {
+            targetSheetId = bestMatch.id;
+            setSpreadsheetInput(bestMatch.id);
+          } else {
+            if (sheets.length === 0) {
+              setErrorMsg('No Google Sheets found in your Drive. Paste a Sheet URL below to open one.');
+              setShowManualSheet(true);
+            }
+            return;
+          }
+        }
+
+        saveSpreadsheetId(targetSheetId);
+        const fresh = await fetchPortfolioFromSheet(targetSheetId, {
           interactive,
           clientId: activeClientId,
         });
@@ -129,6 +156,13 @@ export default function App() {
         setBtcUsdSim(Math.round(fresh.btcUsd));
         setStocksPctSim(0);
         setIncludeUniFund(fresh.uniFundEur > 0);
+
+        // Load list of available sheets silently in the background for the switcher
+        findPortfolioSpreadsheets({ interactive: false, clientId: activeClientId })
+          .then((list) => {
+            if (list.length > 0) setAvailableSheets(list);
+          })
+          .catch(() => {});
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (
@@ -165,7 +199,7 @@ export default function App() {
       const count = pendingWrite.updates.length;
       setPendingWrite(null);
       setDrawerOpen(false);
-      await syncSheet(true);
+      await syncSheet(true, data.spreadsheetId);
       setToastMsg(`Updated ${count} ${count === 1 ? 'cell' : 'cells'} in ${data.spreadsheetTitle}.`);
       window.setTimeout(() => setToastMsg(null), 5000);
     } catch (err) {
@@ -183,6 +217,7 @@ export default function App() {
   const handleSignOut = () => {
     revokeAccessToken();
     setData(null);
+    setAvailableSheets([]);
     setNeedsAuth(true);
     setDrawerOpen(false);
     setPendingWrite(null);
@@ -312,10 +347,9 @@ export default function App() {
     (import.meta.env?.VITE_GOOGLE_CLIENT_ID || '').trim() &&
       !(import.meta.env?.VITE_GOOGLE_CLIENT_ID || '').trim().startsWith('YOUR_CLIENT_ID')
   );
-  const canSignIn =
-    isClientIdConfigured(clientIdInput) && Boolean(extractSpreadsheetId(spreadsheetInput));
+  const canSignIn = isClientIdConfigured(clientIdInput);
 
-  // Unauthenticated Sign-In Screen (Zero mock data, zero hardcoded personal IDs)
+  // Unauthenticated Sign-In Screen (1-tap Google Sign-In, zero mock data, zero personal IDs)
   if (!data) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center px-4 py-12 bg-slate-50 dark:bg-slate-950">
@@ -339,46 +373,48 @@ export default function App() {
             </button>
           </div>
 
-          <div className="space-y-3.5">
-            {!hasBakedClientId && (
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="client-id-input"
-                  className="text-xs font-medium text-slate-600 dark:text-slate-400"
-                >
-                  Google OAuth Client ID
-                </label>
-                <input
-                  id="client-id-input"
-                  type="text"
-                  value={clientIdInput}
-                  onChange={(e) => setClientIdInput(e.target.value)}
-                  placeholder="123456789-abc....apps.googleusercontent.com"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-            )}
-
+          {!hasBakedClientId && (
             <div className="space-y-1.5">
               <label
-                htmlFor="sheet-id-input"
+                htmlFor="client-id-input"
                 className="text-xs font-medium text-slate-600 dark:text-slate-400"
               >
-                Google Sheet URL or ID
+                Google OAuth Client ID
               </label>
               <input
-                id="sheet-id-input"
+                id="client-id-input"
                 type="text"
-                value={spreadsheetInput}
-                onChange={(e) => setSpreadsheetInput(e.target.value)}
-                placeholder="Paste your Google Sheets URL or spreadsheet ID"
+                value={clientIdInput}
+                onChange={(e) => setClientIdInput(e.target.value)}
+                placeholder="123456789-abc....apps.googleusercontent.com"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
-              <p className="text-xs text-slate-400">
-                Remembered only in this browser. Your OAuth token stays strictly in memory.
-              </p>
             </div>
-          </div>
+          )}
+
+          {availableSheets.length > 0 && !needsAuth && (
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Select your portfolio spreadsheet
+              </div>
+              <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
+                {availableSheets.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setSpreadsheetInput(s.id);
+                      syncSheet(true, s.id);
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate">{s.name}</span>
+                    <span className="text-indigo-600 dark:text-indigo-400 shrink-0">Open →</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {errorMsg && (
             <div
@@ -397,8 +433,42 @@ export default function App() {
             />
             <div className="flex items-center justify-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              <span>Direct browser-to-Sheets connection · zero backend data storage</span>
+              <span>Automatically finds your Portfolio sheet · zero backend storage</span>
             </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowManualSheet((v) => !v)}
+              className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+            >
+              {showManualSheet ? 'Hide manual Sheet URL' : 'Or specify a custom Sheet URL'}
+            </button>
+            {showManualSheet && (
+              <div className="mt-2.5 space-y-1.5">
+                <input
+                  id="sheet-id-input"
+                  type="text"
+                  value={spreadsheetInput}
+                  onChange={(e) => setSpreadsheetInput(e.target.value)}
+                  placeholder="Optional: paste Google Sheets URL or ID"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                {spreadsheetInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpreadsheetInput('');
+                      saveSpreadsheetId('');
+                    }}
+                    className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                  >
+                    Clear saved sheet (auto-detect instead)
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -452,7 +522,25 @@ export default function App() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-              <span>{data.spreadsheetTitle}</span>
+              {availableSheets.length > 1 ? (
+                <select
+                  aria-label="Select spreadsheet"
+                  value={data.spreadsheetId}
+                  onChange={(e) => {
+                    setSpreadsheetInput(e.target.value);
+                    syncSheet(true, e.target.value);
+                  }}
+                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2 py-0.5 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                >
+                  {availableSheets.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span>{data.spreadsheetTitle}</span>
+              )}
               <span>·</span>
               <a
                 href={sheetUrl}

@@ -171,6 +171,45 @@ function findTab(available: string[], target: string): string {
   return partial || target;
 }
 
+export interface DriveSpreadsheet {
+  id: string;
+  name: string;
+  modifiedTime?: string;
+}
+
+export async function findPortfolioSpreadsheets(
+  options: { interactive?: boolean; clientId?: string } = { interactive: true }
+): Promise<DriveSpreadsheet[]> {
+  const params = new URLSearchParams({
+    q: "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false",
+    orderBy: 'modifiedTime desc',
+    pageSize: '25',
+    fields: 'files(id,name,modifiedTime)',
+  });
+
+  const res = await fetchWorkspaceApi<{ files?: DriveSpreadsheet[] }>(
+    `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+    {},
+    options
+  );
+  const files = res.files || [];
+
+  // Rank spreadsheets containing "portfolio" first (preferring "final" / most recent)
+  return [...files].sort((a, b) => {
+    const score = (name: string) => {
+      const lower = name.toLowerCase();
+      let s = 0;
+      if (lower.includes('portfolio')) s += 10;
+      if (lower.includes('final')) s += 3;
+      if (lower.includes('dashboard')) s += 2;
+      return s;
+    };
+    const diff = score(b.name) - score(a.name);
+    if (diff !== 0) return diff;
+    return (b.modifiedTime || '').localeCompare(a.modifiedTime || '');
+  });
+}
+
 export async function fetchPortfolioFromSheet(
   spreadsheetId: string,
   options: { interactive?: boolean; clientId?: string } = { interactive: true }
