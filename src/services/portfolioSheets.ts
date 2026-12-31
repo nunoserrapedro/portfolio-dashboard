@@ -72,6 +72,52 @@ export interface PensionRow {
   cellRange: string;
 }
 
+export interface PropertyRow {
+  name: string;
+  valueEur: number;
+  sharePct: number;
+  netRentMonthlyEur: number;
+  netRentAnnualEur: number;
+  isOwnHome: boolean;
+  netYield: number;
+  debtEur: number;
+  equityEur: number;
+}
+
+export interface FireExpenseRow {
+  name: string;
+  monthlyEur: number;
+  annualEur: number;
+  isMortgage: boolean;
+}
+
+export interface FireIncomeRow {
+  name: string;
+  monthlyEur: number;
+  annualEur: number;
+  isDrawdown: boolean;
+}
+
+export interface FireData {
+  expenses: FireExpenseRow[];
+  incomes: FireIncomeRow[];
+  totalMonthlyExpenses: number;
+  totalAnnualExpenses: number;
+  totalMonthlyIncome: number;
+  totalAnnualIncome: number;
+  mortgageMonthlyExpense: number;
+  drawdownRate: number;
+}
+
+export interface HistoryPoint {
+  date: string;
+  netWorthEur: number;
+  postWorksLiquidEur: number;
+  totalDebtEur: number;
+  btcUsd: number;
+  fireMonthlyGapEur: number;
+}
+
 export interface DashboardLabels {
   nearTermTitle: string;
   worksNeed: string;
@@ -125,20 +171,36 @@ export interface PortfolioData {
   // Quantities for exact What-If sensitivity
   btcPersonalQty: number;
   btcLongTermQty: number;
-  // Editable source records
+  // Editable & detailed records
   holdings: HoldingRow[];
   brokerCash: BrokerCashRow[];
   crypto: CryptoRow[];
   mortgages: MortgageRow[];
   pensions: PensionRow[];
+  properties: PropertyRow[];
+  rentalPortfolioYield: number;
+  fire: FireData;
+  // Sheet health & history
+  hasHistoryTab: boolean;
+  history: HistoryPoint[];
+  hasLiquidPctFormulaBug: boolean;
+  dashboardTabName: string;
+  mortgagesAsOf: string;
+  holdingsNote: string;
 }
 
 export interface SheetCellUpdate {
   range: string;
   label: string;
-  oldValue: number;
-  newValue: number;
-  unit: 'shares' | 'BTC' | 'EUR';
+  oldValue: number | string;
+  newValue: number | string;
+  unit: 'shares' | 'BTC' | 'EUR' | 'formula' | 'text';
+}
+
+export interface DriveSpreadsheet {
+  id: string;
+  name: string;
+  modifiedTime?: string;
 }
 
 function escapeTab(name: string): string {
@@ -164,17 +226,11 @@ function cell(rows: unknown[][], row1: number, col0: number): unknown {
   return rows[row1 - 1]?.[col0];
 }
 
-function findTab(available: string[], target: string): string {
+function findTab(available: string[], target: string): string | null {
   const exact = available.find((t) => t.toLowerCase() === target.toLowerCase());
   if (exact) return exact;
   const partial = available.find((t) => t.toLowerCase().includes(target.toLowerCase()));
-  return partial || target;
-}
-
-export interface DriveSpreadsheet {
-  id: string;
-  name: string;
-  modifiedTime?: string;
+  return partial || null;
 }
 
 export async function findPortfolioSpreadsheets(
@@ -194,7 +250,6 @@ export async function findPortfolioSpreadsheets(
   );
   const files = res.files || [];
 
-  // Rank spreadsheets containing "portfolio" first (preferring "final" / most recent)
   return [...files].sort((a, b) => {
     const score = (name: string) => {
       const lower = name.toLowerCase();
@@ -233,26 +288,30 @@ export async function fetchPortfolioFromSheet(
     throw new Error('No tabs found in the spreadsheet.');
   }
 
-  const tabNames = {
-    dashboard: findTab(titles, 'Dashboard'),
-    settings: findTab(titles, 'Settings'),
-    holdings: findTab(titles, 'Holdings'),
-    crypto: findTab(titles, 'Crypto'),
-    mortgages: findTab(titles, 'Mortgages'),
-    pensions: findTab(titles, 'Pensions'),
-  };
+  const dashboardTab = findTab(titles, 'Dashboard') || titles[0];
+  const settingsTab = findTab(titles, 'Settings');
+  const holdingsTab = findTab(titles, 'Holdings');
+  const cryptoTab = findTab(titles, 'Crypto');
+  const mortgagesTab = findTab(titles, 'Mortgages');
+  const pensionsTab = findTab(titles, 'Pensions');
+  const propertiesTab = findTab(titles, 'Properties');
+  const fireTab = findTab(titles, 'FIRE');
+  const historyTab = findTab(titles, 'History');
 
-  const ranges = [
-    `${escapeTab(tabNames.dashboard)}!A1:F46`,
-    `${escapeTab(tabNames.settings)}!A1:D10`,
-    `${escapeTab(tabNames.holdings)}!A1:H40`,
-    `${escapeTab(tabNames.crypto)}!A1:E16`,
-    `${escapeTab(tabNames.mortgages)}!A1:D12`,
-    `${escapeTab(tabNames.pensions)}!A1:C10`,
+  const requestedRanges: Array<{ key: string; range: string }> = [
+    { key: 'dashboard', range: `${escapeTab(dashboardTab)}!A1:F46` },
   ];
+  if (settingsTab) requestedRanges.push({ key: 'settings', range: `${escapeTab(settingsTab)}!A1:D10` });
+  if (holdingsTab) requestedRanges.push({ key: 'holdings', range: `${escapeTab(holdingsTab)}!A1:H40` });
+  if (cryptoTab) requestedRanges.push({ key: 'crypto', range: `${escapeTab(cryptoTab)}!A1:E16` });
+  if (mortgagesTab) requestedRanges.push({ key: 'mortgages', range: `${escapeTab(mortgagesTab)}!A1:D12` });
+  if (pensionsTab) requestedRanges.push({ key: 'pensions', range: `${escapeTab(pensionsTab)}!A1:C10` });
+  if (propertiesTab) requestedRanges.push({ key: 'properties', range: `${escapeTab(propertiesTab)}!A1:H14` });
+  if (fireTab) requestedRanges.push({ key: 'fire', range: `${escapeTab(fireTab)}!A1:D35` });
+  if (historyTab) requestedRanges.push({ key: 'history', range: `${escapeTab(historyTab)}!A1:F200` });
 
   const params = new URLSearchParams();
-  ranges.forEach((r) => params.append('ranges', r));
+  requestedRanges.forEach((item) => params.append('ranges', item.range));
   params.set('valueRenderOption', 'UNFORMATTED_VALUE');
 
   const batch = await fetchWorkspaceApi<{
@@ -263,76 +322,93 @@ export async function fetchPortfolioFromSheet(
     options
   );
 
-  const [
-    dashRows = [],
-    settingsRows = [],
-    holdingsRows = [],
-    cryptoRows = [],
-    mortgagesRows = [],
-    pensionsRows = [],
-  ] = (batch.valueRanges || []).map((vr) => vr.values || []);
+  const byKey: Record<string, unknown[][]> = {};
+  requestedRanges.forEach((item, idx) => {
+    byKey[item.key] = batch.valueRanges?.[idx]?.values || [];
+  });
+
+  const dashRows = byKey.dashboard || [];
+  const settingsRows = byKey.settings || [];
+  const holdingsRows = byKey.holdings || [];
+  const cryptoRows = byKey.crypto || [];
+  const mortgagesRows = byKey.mortgages || [];
+  const pensionsRows = byKey.pensions || [];
+  const propertiesRows = byKey.properties || [];
+  const fireRows = byKey.fire || [];
+  const historyRows = byKey.history || [];
 
   const usdToEur = toNum(cell(settingsRows, 3, 1), 0.94);
   const btcUsd = toNum(cell(settingsRows, 4, 1), 50000);
   const headerSummary = toStr(cell(dashRows, 2, 0));
 
-  // Parse editable stock holdings dynamically
+  // Parse editable stock holdings
   const holdings: HoldingRow[] = [];
-  for (let r = 5; r <= Math.min(holdingsRows.length, 30); r++) {
-    const broker = toStr(cell(holdingsRows, r, 0));
-    const ticker = toStr(cell(holdingsRows, r, 1));
-    if (!broker || !ticker) continue;
-    const lower = broker.toLowerCase();
-    if (lower.startsWith('subtotal') || lower.startsWith('total') || lower.includes('cash at broker')) {
-      continue;
+  if (holdingsTab) {
+    for (let r = 5; r <= Math.min(holdingsRows.length, 30); r++) {
+      const broker = toStr(cell(holdingsRows, r, 0));
+      const ticker = toStr(cell(holdingsRows, r, 1));
+      if (!broker || !ticker) continue;
+      const lower = broker.toLowerCase();
+      if (lower.startsWith('subtotal') || lower.startsWith('total') || lower.includes('cash at broker')) {
+        continue;
+      }
+      holdings.push({
+        rowNumber: r,
+        broker,
+        ticker,
+        shares: toNum(cell(holdingsRows, r, 2)),
+        priceUsd: toNum(cell(holdingsRows, r, 4)),
+        valueUsd: toNum(cell(holdingsRows, r, 5)),
+        valueEur: toNum(cell(holdingsRows, r, 6)),
+        cellRange: `${escapeTab(holdingsTab)}!C${r}`,
+      });
     }
-    holdings.push({
-      rowNumber: r,
-      broker,
-      ticker,
-      shares: toNum(cell(holdingsRows, r, 2)),
-      priceUsd: toNum(cell(holdingsRows, r, 4)),
-      valueUsd: toNum(cell(holdingsRows, r, 5)),
-      valueEur: toNum(cell(holdingsRows, r, 6)),
-      cellRange: `${escapeTab(tabNames.holdings)}!C${r}`,
-    });
   }
 
   // Parse broker cash rows
   const brokerCash: BrokerCashRow[] = [];
-  let inCashSection = false;
-  for (let r = 1; r <= holdingsRows.length; r++) {
-    const colA = toStr(cell(holdingsRows, r, 0));
-    if (colA.toLowerCase().includes('cash at broker')) {
-      inCashSection = true;
-      continue;
+  let holdingsNote = '';
+  if (holdingsTab) {
+    let inCashSection = false;
+    for (let r = 1; r <= holdingsRows.length; r++) {
+      const colA = toStr(cell(holdingsRows, r, 0));
+      if (colA.toLowerCase().includes('as of')) holdingsNote = colA;
+      if (colA.toLowerCase().includes('cash at broker')) {
+        inCashSection = true;
+        continue;
+      }
+      if (!inCashSection) continue;
+      if (!colA || colA.toLowerCase() === 'broker') continue;
+      if (colA.toLowerCase().startsWith('total')) {
+        inCashSection = false;
+        continue;
+      }
+      brokerCash.push({
+        rowNumber: r,
+        broker: colA,
+        cashEur: toNum(cell(holdingsRows, r, 6)),
+        cellRange: `${escapeTab(holdingsTab)}!G${r}`,
+      });
     }
-    if (!inCashSection) continue;
-    if (!colA || colA.toLowerCase() === 'broker') continue;
-    if (colA.toLowerCase().startsWith('total')) break;
-    brokerCash.push({
-      rowNumber: r,
-      broker: colA,
-      cashEur: toNum(cell(holdingsRows, r, 6)),
-      cellRange: `${escapeTab(tabNames.holdings)}!G${r}`,
-    });
   }
 
   // Parse crypto wallet rows
   const crypto: CryptoRow[] = [];
-  for (let r = 4; r <= Math.min(cryptoRows.length, 12); r++) {
-    const wallet = toStr(cell(cryptoRows, r, 0));
-    const earmark = toStr(cell(cryptoRows, r, 1));
-    if (!wallet || !earmark) continue;
-    crypto.push({
-      rowNumber: r,
-      wallet,
-      earmark,
-      btc: toNum(cell(cryptoRows, r, 2)),
-      valueUsd: toNum(cell(cryptoRows, r, 3)),
-      valueEur: toNum(cell(cryptoRows, r, 4)),
-      cellRange: `${escapeTab(tabNames.crypto)}!C${r}`,
-    });
+  if (cryptoTab) {
+    for (let r = 4; r <= Math.min(cryptoRows.length, 12); r++) {
+      const wallet = toStr(cell(cryptoRows, r, 0));
+      const earmark = toStr(cell(cryptoRows, r, 1));
+      if (!wallet || !earmark) continue;
+      crypto.push({
+        rowNumber: r,
+        wallet,
+        earmark,
+        btc: toNum(cell(cryptoRows, r, 2)),
+        valueUsd: toNum(cell(cryptoRows, r, 3)),
+        valueEur: toNum(cell(cryptoRows, r, 4)),
+        cellRange: `${escapeTab(cryptoTab)}!C${r}`,
+      });
+    }
   }
 
   const btcPersonalQty = crypto
@@ -344,36 +420,187 @@ export async function fetchPortfolioFromSheet(
 
   // Parse mortgages
   const mortgages: MortgageRow[] = [];
-  for (let r = 4; r <= Math.min(mortgagesRows.length, 10); r++) {
-    const loan = toStr(cell(mortgagesRows, r, 0));
-    const property = toStr(cell(mortgagesRows, r, 1));
-    if (!loan || loan.toLowerCase().startsWith('total')) break;
-    mortgages.push({
-      rowNumber: r,
-      loan,
-      property,
-      capitalOwedEur: toNum(cell(mortgagesRows, r, 2)),
-      monthlyPaymentEur: toNum(cell(mortgagesRows, r, 3)),
-      cellRange: `${escapeTab(tabNames.mortgages)}!C${r}`,
-    });
+  const mortgagesAsOf = toStr(cell(mortgagesRows, 1, 0));
+  if (mortgagesTab) {
+    for (let r = 4; r <= Math.min(mortgagesRows.length, 10); r++) {
+      const loan = toStr(cell(mortgagesRows, r, 0));
+      const property = toStr(cell(mortgagesRows, r, 1));
+      if (!loan || loan.toLowerCase().startsWith('total')) break;
+      mortgages.push({
+        rowNumber: r,
+        loan,
+        property,
+        capitalOwedEur: toNum(cell(mortgagesRows, r, 2)),
+        monthlyPaymentEur: toNum(cell(mortgagesRows, r, 3)),
+        cellRange: `${escapeTab(mortgagesTab)}!C${r}`,
+      });
+    }
   }
 
   // Parse pensions
   const pensions: PensionRow[] = [];
-  for (let r = 4; r <= Math.min(pensionsRows.length, 8); r++) {
-    const plan = toStr(cell(pensionsRows, r, 0));
-    if (!plan || plan.toLowerCase().startsWith('total')) break;
-    pensions.push({
-      rowNumber: r,
-      plan,
-      asOf: toStr(cell(pensionsRows, r, 1)),
-      valueEur: toNum(cell(pensionsRows, r, 2)),
-      cellRange: `${escapeTab(tabNames.pensions)}!C${r}`,
+  if (pensionsTab) {
+    for (let r = 4; r <= Math.min(pensionsRows.length, 8); r++) {
+      const plan = toStr(cell(pensionsRows, r, 0));
+      if (!plan || plan.toLowerCase().startsWith('total')) break;
+      pensions.push({
+        rowNumber: r,
+        plan,
+        asOf: toStr(cell(pensionsRows, r, 1)),
+        valueEur: toNum(cell(pensionsRows, r, 2)),
+        cellRange: `${escapeTab(pensionsTab)}!C${r}`,
+      });
+    }
+  }
+
+  // Parse properties
+  const properties: PropertyRow[] = [];
+  let rentalPortfolioYield = 0;
+  for (let r = 4; r <= Math.min(propertiesRows.length, 12); r++) {
+    const name = toStr(cell(propertiesRows, r, 0));
+    if (!name) continue;
+    const lower = name.toLowerCase();
+    if (lower.startsWith('total')) continue;
+    if (lower.includes('yield')) {
+      rentalPortfolioYield = toNum(cell(propertiesRows, r, 5));
+      continue;
+    }
+    if (lower.startsWith('•')) break;
+    const valueEur = toNum(cell(propertiesRows, r, 1));
+    if (valueEur <= 0) continue;
+    const rentRaw = cell(propertiesRows, r, 3);
+    const isOwnHome = typeof rentRaw === 'string' && rentRaw.toLowerCase().includes('own');
+    const netRentMonthlyEur = isOwnHome ? 0 : toNum(rentRaw);
+    const netRentAnnualEur = isOwnHome ? 0 : toNum(cell(propertiesRows, r, 4), netRentMonthlyEur * 12);
+    const debtEur = toNum(cell(propertiesRows, r, 6));
+    properties.push({
+      name,
+      valueEur,
+      sharePct: toNum(cell(propertiesRows, r, 2)),
+      netRentMonthlyEur,
+      netRentAnnualEur,
+      isOwnHome,
+      netYield: isOwnHome ? 0 : toNum(cell(propertiesRows, r, 5), valueEur > 0 ? netRentAnnualEur / valueEur : 0),
+      debtEur,
+      equityEur: toNum(cell(propertiesRows, r, 7), valueEur - debtEur),
     });
+  }
+
+  // Parse FIRE tab
+  const fireExpenses: FireExpenseRow[] = [];
+  const fireIncomes: FireIncomeRow[] = [];
+  let totalMonthlyExpenses = 0;
+  let totalAnnualExpenses = 0;
+  let totalMonthlyIncome = 0;
+  let totalAnnualIncome = 0;
+  let drawdownRate = 0.04;
+  let mode: 'none' | 'expenses' | 'income' = 'none';
+
+  for (let r = 1; r <= fireRows.length; r++) {
+    const label = toStr(cell(fireRows, r, 0));
+    if (!label) continue;
+    const lower = label.toLowerCase();
+    if (lower === 'expense') {
+      mode = 'expenses';
+      continue;
+    }
+    if (lower.startsWith('income')) {
+      mode = 'income';
+      continue;
+    }
+    if (lower.startsWith('total expenses')) {
+      totalMonthlyExpenses = toNum(cell(fireRows, r, 1));
+      totalAnnualExpenses = toNum(cell(fireRows, r, 3), totalMonthlyExpenses * 12);
+      mode = 'none';
+      continue;
+    }
+    if (lower.startsWith('total income')) {
+      totalMonthlyIncome = toNum(cell(fireRows, r, 1));
+      totalAnnualIncome = toNum(cell(fireRows, r, 3), totalMonthlyIncome * 12);
+      mode = 'none';
+      continue;
+    }
+    if (lower.includes('drawdown rate')) {
+      drawdownRate = toNum(cell(fireRows, r, 1), 0.04);
+      continue;
+    }
+    if (lower.startsWith('surplus') || lower.startsWith('•')) continue;
+
+    if (mode === 'expenses') {
+      const monthlyEur = toNum(cell(fireRows, r, 1));
+      const annualEur = toNum(cell(fireRows, r, 3), monthlyEur * 12);
+      if (monthlyEur > 0 || annualEur > 0) {
+        fireExpenses.push({
+          name: label,
+          monthlyEur,
+          annualEur,
+          isMortgage: lower.includes('mortgage') || lower.includes('loan'),
+        });
+      }
+    } else if (mode === 'income') {
+      const monthlyEur = toNum(cell(fireRows, r, 1));
+      const annualEur = toNum(cell(fireRows, r, 3), monthlyEur * 12);
+      const isDrawdown = lower.includes('drawdown');
+      if (monthlyEur > 0 || annualEur > 0 || isDrawdown) {
+        fireIncomes.push({
+          name: label,
+          monthlyEur,
+          annualEur,
+          isDrawdown,
+        });
+      }
+    }
+  }
+
+  if (totalMonthlyExpenses === 0 && fireExpenses.length > 0) {
+    totalMonthlyExpenses = fireExpenses.reduce((s, e) => s + e.monthlyEur, 0);
+    totalAnnualExpenses = totalMonthlyExpenses * 12;
+  }
+  if (totalMonthlyIncome === 0 && fireIncomes.length > 0) {
+    totalMonthlyIncome = fireIncomes.reduce((s, i) => s + i.monthlyEur, 0);
+    totalAnnualIncome = totalMonthlyIncome * 12;
+  }
+
+  const mortgageMonthlyFromFire = fireExpenses
+    .filter((e) => e.isMortgage)
+    .reduce((s, e) => s + e.monthlyEur, 0);
+  const mortgageMonthlyFromTab = mortgages.reduce((s, m) => s + m.monthlyPaymentEur, 0);
+
+  // Parse History tab if present
+  const history: HistoryPoint[] = [];
+  if (historyTab && historyRows.length > 1) {
+    for (let r = 2; r <= historyRows.length; r++) {
+      const rawDate = cell(historyRows, r, 0);
+      const netWorthEur = toNum(cell(historyRows, r, 1), NaN);
+      if (!rawDate || !Number.isFinite(netWorthEur)) continue;
+      let dateStr = String(rawDate).trim();
+      // Convert Excel/Sheets serial date if numeric
+      if (typeof rawDate === 'number' && rawDate > 20000) {
+        const ms = Math.round((rawDate - 25569) * 86400 * 1000);
+        dateStr = new Date(ms).toISOString().slice(0, 10);
+      }
+      history.push({
+        date: dateStr,
+        netWorthEur,
+        postWorksLiquidEur: toNum(cell(historyRows, r, 2)),
+        totalDebtEur: toNum(cell(historyRows, r, 3)),
+        btcUsd: toNum(cell(historyRows, r, 4)),
+        fireMonthlyGapEur: toNum(cell(historyRows, r, 5)),
+      });
+    }
   }
 
   const btcPersonalEur = toNum(cell(dashRows, 8, 4));
   const btcLongTermEur = toNum(cell(dashRows, 17, 4));
+
+  // Detect the % of liquid ROW()<=40 formula omission on Dashboard rows 41/42
+  const b41 = toNum(cell(dashRows, 41, 1));
+  const b42 = toNum(cell(dashRows, 42, 1));
+  const c41 = cell(dashRows, 41, 2);
+  const c42 = cell(dashRows, 42, 2);
+  const hasLiquidPctFormulaBug =
+    (b41 > 0 && (c41 === undefined || c41 === '' || toNum(c41) === 0)) ||
+    (b42 > 0 && (c42 === undefined || c42 === '' || toNum(c42) === 0));
 
   const labels: DashboardLabels = {
     nearTermTitle: toStr(cell(dashRows, 4, 0), '1A. Near-Term Cash'),
@@ -431,6 +658,24 @@ export async function fetchPortfolioFromSheet(
     crypto,
     mortgages,
     pensions,
+    properties,
+    rentalPortfolioYield,
+    fire: {
+      expenses: fireExpenses,
+      incomes: fireIncomes,
+      totalMonthlyExpenses,
+      totalAnnualExpenses,
+      totalMonthlyIncome,
+      totalAnnualIncome,
+      mortgageMonthlyExpense: mortgageMonthlyFromFire || mortgageMonthlyFromTab,
+      drawdownRate,
+    },
+    hasHistoryTab: Boolean(historyTab),
+    history,
+    hasLiquidPctFormulaBug,
+    dashboardTabName: dashboardTab,
+    mortgagesAsOf,
+    holdingsNote,
   };
 }
 
@@ -454,6 +699,142 @@ export async function applySheetUpdates(
     },
     { interactive: true }
   );
+}
+
+/**
+ * Ensures the 'History' tab exists and appends (or updates same-day) a snapshot row.
+ * Invoked ONLY after explicit user confirmation in ConfirmWriteModal.
+ */
+export async function logHistorySnapshot(
+  spreadsheetId: string,
+  hasHistoryTab: boolean,
+  existingHistory: HistoryPoint[],
+  snapshot: HistoryPoint
+): Promise<void> {
+  const id = encodeURIComponent(spreadsheetId.trim());
+
+  if (!hasHistoryTab) {
+    await fetchWorkspaceApi(
+      `https://sheets.googleapis.com/v4/spreadsheets/${id}:batchUpdate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          requests: [
+            {
+              addSheet: {
+                properties: {
+                  title: 'History',
+                  gridProperties: { frozenRowCount: 1 },
+                },
+              },
+            },
+          ],
+        }),
+      },
+      { interactive: true }
+    );
+
+    await fetchWorkspaceApi(
+      `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(
+        "'History'!A1:F2"
+      )}?valueInputOption=USER_ENTERED`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          values: [
+            [
+              'Date',
+              'Net Worth (EUR)',
+              'Post-Works Liquid (EUR)',
+              'Total Debt (EUR)',
+              'BTC (USD)',
+              'FIRE Monthly Gap (EUR)',
+            ],
+            [
+              snapshot.date,
+              Math.round(snapshot.netWorthEur),
+              Math.round(snapshot.postWorksLiquidEur),
+              Math.round(snapshot.totalDebtEur),
+              Math.round(snapshot.btcUsd),
+              Math.round(snapshot.fireMonthlyGapEur),
+            ],
+          ],
+        }),
+      },
+      { interactive: true }
+    );
+    return;
+  }
+
+  // If today's date already exists, update that row in place; otherwise append
+  const existingIdx = existingHistory.findIndex((h) => h.date === snapshot.date);
+  const rowValues = [
+    snapshot.date,
+    Math.round(snapshot.netWorthEur),
+    Math.round(snapshot.postWorksLiquidEur),
+    Math.round(snapshot.totalDebtEur),
+    Math.round(snapshot.btcUsd),
+    Math.round(snapshot.fireMonthlyGapEur),
+  ];
+
+  if (existingIdx >= 0) {
+    const rowNumber = existingIdx + 2;
+    await fetchWorkspaceApi(
+      `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(
+        `'History'!A${rowNumber}:F${rowNumber}`
+      )}?valueInputOption=USER_ENTERED`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ values: [rowValues] }),
+      },
+      { interactive: true }
+    );
+  } else {
+    await fetchWorkspaceApi(
+      `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(
+        "'History'!A:F"
+      )}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ values: [rowValues] }),
+      },
+      { interactive: true }
+    );
+  }
+}
+
+export function buildLiquidPctFormulaFix(dashboardTabName: string): SheetCellUpdate[] {
+  const tab = escapeTab(dashboardTabName);
+  return [
+    {
+      range: `${tab}!C39`,
+      label: 'Allocation · Row 39 (% of liquid)',
+      oldValue: 'ROW()<=40 formula',
+      newValue: '=IF(SUM($B$39:$B$42)=0,0,B39/SUM($B$39:$B$42))',
+      unit: 'formula',
+    },
+    {
+      range: `${tab}!C40`,
+      label: 'Allocation · Row 40 (% of liquid)',
+      oldValue: 'ROW()<=40 formula',
+      newValue: '=IF(SUM($B$39:$B$42)=0,0,B40/SUM($B$39:$B$42))',
+      unit: 'formula',
+    },
+    {
+      range: `${tab}!C41`,
+      label: 'Allocation · Row 41 (% of liquid)',
+      oldValue: 'blank',
+      newValue: '=IF(SUM($B$39:$B$42)=0,0,B41/SUM($B$39:$B$42))',
+      unit: 'formula',
+    },
+    {
+      range: `${tab}!C42`,
+      label: 'Allocation · Row 42 (% of liquid)',
+      oldValue: 'blank',
+      newValue: '=IF(SUM($B$39:$B$42)=0,0,B42/SUM($B$39:$B$42))',
+      unit: 'formula',
+    },
+  ];
 }
 
 function splitCsvLine(line: string): string[] {

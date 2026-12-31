@@ -1,7 +1,6 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   RefreshCw,
-  SlidersHorizontal,
   Eye,
   EyeOff,
   PencilLine,
@@ -11,6 +10,11 @@ import {
   Moon,
   CheckCircle2,
   ShieldCheck,
+  MoreHorizontal,
+  LayoutDashboard,
+  Flame,
+  PieChart,
+  Sparkles,
 } from 'lucide-react';
 import {
   initGoogleAuth,
@@ -26,38 +30,38 @@ import {
   DriveSpreadsheet,
   PortfolioData,
   SheetCellUpdate,
+  HistoryPoint,
   findPortfolioSpreadsheets,
   fetchPortfolioFromSheet,
   applySheetUpdates,
+  logHistorySnapshot,
+  buildLiquidPctFormulaFix,
 } from './services/portfolioSheets';
+import { ComputedMetrics, fmtUsd } from './utils/format';
 import { GoogleAuthorizeButton } from './components/GoogleAuthorizeButton';
-import { AllocationCard } from './components/AllocationCard';
+import { OverviewTab } from './components/OverviewTab';
+import { FireGoalsTab } from './components/FireGoalsTab';
+import { PortfolioTab } from './components/PortfolioTab';
+import { AnalysisTab } from './components/AnalysisTab';
 import { UpdateDrawer } from './components/UpdateDrawer';
 import { ConfirmWriteModal } from './components/ConfirmWriteModal';
 
 const UNI_FUND_DEFAULT_AMOUNT = 90_000;
 
-function fmtEur(n: number): string {
-  const sign = n < 0 ? '-' : '';
-  return `${sign}€${Math.round(Math.abs(n)).toLocaleString('en-US')}`;
-}
+type AppTab = 'overview' | 'fire' | 'portfolio' | 'analysis';
 
-function fmtEurSigned(n: number): string {
-  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
-  return `${sign}€${Math.round(Math.abs(n)).toLocaleString('en-US')}`;
-}
-
-function fmtCompactEur(n: number): string {
-  const abs = Math.abs(n);
-  const sign = n < 0 ? '-' : '';
-  if (abs >= 1e6) return `${sign}€${(abs / 1e6).toFixed(2)}M`;
-  if (abs >= 1e3) return `${sign}€${(abs / 1e3).toFixed(1)}k`;
-  return `${sign}€${Math.round(abs)}`;
-}
-
-function fmtUsd(n: number): string {
-  return `$${Math.round(n).toLocaleString('en-US')}`;
-}
+type PendingWriteAction =
+  | {
+      kind: 'cells';
+      actionDescription: string;
+      updates: SheetCellUpdate[];
+    }
+  | {
+      kind: 'snapshot';
+      actionDescription: string;
+      updates: SheetCellUpdate[];
+      snapshot: HistoryPoint;
+    };
 
 function extractSpreadsheetId(input: string): string {
   const match = input.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
@@ -69,6 +73,10 @@ export default function App() {
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-color-scheme: dark)').matches
   );
+  const [activeTab, setActiveTab] = useState<AppTab>('overview');
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
   const [clientIdInput, setClientIdInput] = useState<string>(() => resolveClientId());
   const [spreadsheetInput, setSpreadsheetInput] = useState<string>(() => getSavedSpreadsheetId());
   const [showManualSheet, setShowManualSheet] = useState<boolean>(false);
@@ -79,22 +87,33 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  // Display & What-If state
   const [privacyMode, setPrivacyMode] = useState<boolean>(false);
-  const [simulatorOpen, setSimulatorOpen] = useState<boolean>(false);
+  const [showZeroRows, setShowZeroRows] = useState<boolean>(false);
   const [btcUsdSim, setBtcUsdSim] = useState<number>(50000);
   const [stocksPctSim, setStocksPctSim] = useState<number>(0);
   const [includeUniFund, setIncludeUniFund] = useState<boolean>(false);
+  const [mortgagesPaidOff, setMortgagesPaidOff] = useState<boolean>(false);
+  const [includeDrawdown, setIncludeDrawdown] = useState<boolean>(false);
 
+  // Edit drawer & confirmation modal
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
-  const [pendingWrite, setPendingWrite] = useState<{
-    actionDescription: string;
-    updates: SheetCellUpdate[];
-  } | null>(null);
+  const [pendingWrite, setPendingWrite] = useState<PendingWriteAction | null>(null);
   const [savingWrite, setSavingWrite] = useState<boolean>(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -107,6 +126,15 @@ export default function App() {
     }, 200);
     return () => window.clearInterval(timer);
   }, [clientIdInput]);
+
+  const resetSim = useCallback((source: PortfolioData | null = data) => {
+    if (!source) return;
+    setBtcUsdSim(Math.round(source.btcUsd));
+    setStocksPctSim(0);
+    setIncludeUniFund(source.uniFundEur > 0);
+    setMortgagesPaidOff(false);
+    setIncludeDrawdown(false);
+  }, [data]);
 
   const syncSheet = useCallback(
     async (interactive: boolean, overrideSheetId?: string) => {
@@ -124,7 +152,6 @@ export default function App() {
       try {
         let targetSheetId = extractSpreadsheetId(overrideSheetId ?? spreadsheetInput);
 
-        // Auto-discover Portfolio spreadsheet via Google Drive metadata if none saved yet
         if (!targetSheetId) {
           const sheets = await findPortfolioSpreadsheets({
             interactive,
@@ -156,8 +183,9 @@ export default function App() {
         setBtcUsdSim(Math.round(fresh.btcUsd));
         setStocksPctSim(0);
         setIncludeUniFund(fresh.uniFundEur > 0);
+        setMortgagesPaidOff(false);
+        setIncludeDrawdown(false);
 
-        // Load list of available sheets silently in the background for the switcher
         findPortfolioSpreadsheets({ interactive: false, clientId: activeClientId })
           .then((list) => {
             if (list.length > 0) setAvailableSheets(list);
@@ -190,41 +218,7 @@ export default function App() {
     syncSheet(false);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleConfirmWrite = async () => {
-    if (!pendingWrite || !data) return;
-    setSavingWrite(true);
-    setErrorMsg(null);
-    try {
-      await applySheetUpdates(data.spreadsheetId, pendingWrite.updates);
-      const count = pendingWrite.updates.length;
-      setPendingWrite(null);
-      setDrawerOpen(false);
-      await syncSheet(true, data.spreadsheetId);
-      setToastMsg(`Updated ${count} ${count === 1 ? 'cell' : 'cells'} in ${data.spreadsheetTitle}.`);
-      window.setTimeout(() => setToastMsg(null), 5000);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('401')) {
-        clearAccessToken();
-        setNeedsAuth(true);
-      }
-      setErrorMsg(msg);
-    } finally {
-      setSavingWrite(false);
-    }
-  };
-
-  const handleSignOut = () => {
-    revokeAccessToken();
-    setData(null);
-    setAvailableSheets([]);
-    setNeedsAuth(true);
-    setDrawerOpen(false);
-    setPendingWrite(null);
-    setErrorMsg(null);
-  };
-
-  const computed = useMemo(() => {
+  const computed = useMemo<ComputedMetrics | null>(() => {
     if (!data) return null;
 
     const btcDeltaRatio = data.btcUsd > 0 ? btcUsdSim / data.btcUsd : 1;
@@ -232,7 +226,8 @@ export default function App() {
     const isStocksModified = stocksPctSim !== 0;
     const baseUniIncluded = data.uniFundEur > 0;
     const isUniModified = includeUniFund !== baseUniIncluded;
-    const isModified = isBtcModified || isStocksModified || isUniModified;
+    const isModified =
+      isBtcModified || isStocksModified || isUniModified || mortgagesPaidOff || includeDrawdown;
 
     const otherStocks = data.otherStocksEur * (1 + stocksPctSim / 100);
     const btcPersonal = isBtcModified
@@ -312,6 +307,28 @@ export default function App() {
       data.realEstateEur;
     const baseNetWorth = baseTotalAssets - totalLiabilities;
 
+    // FIRE monthly cashflow calculations
+    const fireMonthlyIncomeBase = data.fire.incomes
+      .filter((i) => !i.isDrawdown)
+      .reduce((s, i) => s + i.monthlyEur, 0) || data.fire.totalMonthlyIncome;
+    const fireMonthlyDrawdown =
+      includeDrawdown && longTermSurplus > 0
+        ? (longTermSurplus * data.fire.drawdownRate) / 12
+        : 0;
+    const fireMonthlyIncomeTotal = fireMonthlyIncomeBase + fireMonthlyDrawdown;
+    const fireMonthlyExpensesEffective = Math.max(
+      0,
+      data.fire.totalMonthlyExpenses - (mortgagesPaidOff ? data.fire.mortgageMonthlyExpense : 0)
+    );
+    const fireMonthlySurplus = fireMonthlyIncomeTotal - fireMonthlyExpensesEffective;
+    const fireCoveragePct =
+      fireMonthlyExpensesEffective > 0
+        ? (fireMonthlyIncomeTotal / fireMonthlyExpensesEffective) * 100
+        : 100;
+    const firePostMortgageSurplus =
+      fireMonthlyIncomeTotal -
+      Math.max(0, data.fire.totalMonthlyExpenses - data.fire.mortgageMonthlyExpense);
+
     return {
       isModified,
       otherStocks,
@@ -339,17 +356,127 @@ export default function App() {
       totalLiquidAll,
       nwDelta: netWorth - baseNetWorth,
       gapDelta: longTermSurplus - baseLtSurplus,
+      fireMonthlyIncomeBase,
+      fireMonthlyDrawdown,
+      fireMonthlyIncomeTotal,
+      fireMonthlyExpensesEffective,
+      fireMonthlySurplus,
+      fireCoveragePct,
+      firePostMortgageSurplus,
     };
-  }, [data, btcUsdSim, stocksPctSim, includeUniFund]);
+  }, [data, btcUsdSim, stocksPctSim, includeUniFund, mortgagesPaidOff, includeDrawdown]);
 
-  const moneyCls = privacyMode ? 'privacy-blur' : '';
+  const handleRequestLogSnapshot = () => {
+    if (!data || !computed) return;
+    const today = new Date().toISOString().slice(0, 10);
+    // Always log baseline live values (not simulated sliders)
+    const baseNetWorth = computed.netWorth - computed.nwDelta;
+    const basePostWorks =
+      data.companySharesAfterTaxEur +
+      data.otherStocksEur +
+      data.btcPersonalEur +
+      data.cashBrokersEur +
+      data.earmarkedCashEur -
+      (data.worksOutOfPocketEur + data.shortTermTaxesEur);
+    const baseFireGap = data.fire.totalMonthlyIncome - data.fire.totalMonthlyExpenses;
+
+    const snapshot: HistoryPoint = {
+      date: today,
+      netWorthEur: baseNetWorth,
+      postWorksLiquidEur: basePostWorks,
+      totalDebtEur: computed.totalLiabilities,
+      btcUsd: data.btcUsd,
+      fireMonthlyGapEur: baseFireGap,
+    };
+
+    const existing = data.history.find((h) => h.date === today);
+    setPendingWrite({
+      kind: 'snapshot',
+      actionDescription: data.hasHistoryTab
+        ? existing
+          ? `Update today's (${today}) History snapshot`
+          : `Append new monthly snapshot (${today}) to History tab`
+        : `Create 'History' tab and log first snapshot (${today})`,
+      snapshot,
+      updates: [
+        {
+          range: data.hasHistoryTab ? `'History'!A:F (${today})` : `New tab 'History' · Row 2`,
+          label: 'Net Worth snapshot',
+          oldValue: existing ? Math.round(existing.netWorthEur) : 'none',
+          newValue: Math.round(snapshot.netWorthEur),
+          unit: 'EUR',
+        },
+        {
+          range: `'History' · Post-Works Liquid`,
+          label: 'Post-Works Liquid',
+          oldValue: existing ? Math.round(existing.postWorksLiquidEur) : 'none',
+          newValue: Math.round(snapshot.postWorksLiquidEur),
+          unit: 'EUR',
+        },
+      ],
+    });
+  };
+
+  const handleRequestFixFormula = () => {
+    if (!data) return;
+    setPendingWrite({
+      kind: 'cells',
+      actionDescription: `Fix '% of liquid' formulas on ${data.dashboardTabName} (C39:C42)`,
+      updates: buildLiquidPctFormulaFix(data.dashboardTabName),
+    });
+  };
+
+  const handleConfirmWrite = async () => {
+    if (!pendingWrite || !data) return;
+    setSavingWrite(true);
+    setErrorMsg(null);
+    try {
+      if (pendingWrite.kind === 'snapshot') {
+        await logHistorySnapshot(
+          data.spreadsheetId,
+          data.hasHistoryTab,
+          data.history,
+          pendingWrite.snapshot
+        );
+      } else {
+        await applySheetUpdates(data.spreadsheetId, pendingWrite.updates);
+      }
+      const desc = pendingWrite.actionDescription;
+      setPendingWrite(null);
+      setDrawerOpen(false);
+      await syncSheet(true, data.spreadsheetId);
+      setToastMsg(`Saved: ${desc}`);
+      window.setTimeout(() => setToastMsg(null), 5000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('401')) {
+        clearAccessToken();
+        setNeedsAuth(true);
+      }
+      setErrorMsg(msg);
+    } finally {
+      setSavingWrite(false);
+    }
+  };
+
+  const handleSignOut = () => {
+    revokeAccessToken();
+    setData(null);
+    setAvailableSheets([]);
+    setNeedsAuth(true);
+    setDrawerOpen(false);
+    setPendingWrite(null);
+    setMenuOpen(false);
+    setErrorMsg(null);
+  };
+
   const hasBakedClientId = Boolean(
     (import.meta.env?.VITE_GOOGLE_CLIENT_ID || '').trim() &&
       !(import.meta.env?.VITE_GOOGLE_CLIENT_ID || '').trim().startsWith('YOUR_CLIENT_ID')
   );
   const canSignIn = isClientIdConfigured(clientIdInput);
 
-  // Unauthenticated Sign-In Screen (1-tap Google Sign-In, zero mock data, zero personal IDs)
+  // Unauthenticated Sign-In Screen
   if (!data) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center px-4 py-12 bg-slate-50 dark:bg-slate-950">
@@ -477,170 +604,196 @@ export default function App() {
 
   if (!computed) return null;
 
-  const freedomTone =
-    computed.longTermSurplus >= 0
-      ? 'emerald'
-      : computed.fundedPct >= 90
-      ? 'amber'
-      : 'rose';
-
-  const freedomTextCls =
-    freedomTone === 'emerald'
-      ? 'text-emerald-600 dark:text-emerald-400'
-      : freedomTone === 'amber'
-      ? 'text-amber-600 dark:text-amber-400'
-      : 'text-rose-600 dark:text-rose-400';
-
-  const freedomBgCls =
-    freedomTone === 'emerald'
-      ? 'bg-emerald-500'
-      : freedomTone === 'amber'
-      ? 'bg-amber-500'
-      : 'bg-rose-500';
-
   const sheetUrl = `https://docs.google.com/spreadsheets/d/${data.spreadsheetId}/edit`;
-  const L = data.labels;
+  const navItems: Array<{ id: AppTab; label: string; icon: typeof LayoutDashboard }> = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'fire', label: 'FIRE & Goals', icon: Flame },
+    { id: 'portfolio', label: 'Portfolio', icon: PieChart },
+    { id: 'analysis', label: 'Analysis', icon: Sparkles },
+  ];
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-5">
-        {/* Top Bar */}
-        <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">
-                Portfolio Dashboard
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
+        {/* Compact Responsive Header */}
+        <header className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-200 dark:border-slate-800">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg sm:text-xl font-semibold tracking-tight truncate">
+                Portfolio
               </h1>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Live Sync
+                Live
               </span>
               {computed.isModified && (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-900">
-                  What-If Active
-                </span>
+                <button
+                  type="button"
+                  onClick={() => resetSim()}
+                  className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-900 shrink-0"
+                  title="Click to reset What-If scenario"
+                >
+                  What-If ×
+                </button>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-              {availableSheets.length > 1 ? (
-                <select
-                  aria-label="Select spreadsheet"
-                  value={data.spreadsheetId}
-                  onChange={(e) => {
-                    setSpreadsheetInput(e.target.value);
-                    syncSheet(true, e.target.value);
-                  }}
-                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2 py-0.5 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                >
-                  {availableSheets.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span>{data.spreadsheetTitle}</span>
-              )}
-              <span>·</span>
-              <a
-                href={sheetUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:underline"
-              >
-                Open Sheet <ExternalLink className="w-3 h-3" />
-              </a>
-              <span>·</span>
-              <span>
-                Synced{' '}
-                {new Date(data.syncedAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+            <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 truncate">
+              USD→EUR <strong className="text-slate-700 dark:text-slate-300">{data.usdToEur.toFixed(4)}</strong>
+              {' · '}
+              BTC <strong className="text-slate-700 dark:text-slate-300">{fmtUsd(btcUsdSim)}</strong>
+              <span className="hidden sm:inline">
+                {' · '}
+                {data.spreadsheetTitle}
               </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs tabular-nums">
-              <span className="text-slate-500 dark:text-slate-400">
-                USD→EUR{' '}
-                <strong className="text-slate-900 dark:text-slate-100">
-                  {data.usdToEur.toFixed(4)}
-                </strong>
-              </span>
-              <span className="text-slate-300 dark:text-slate-700">|</span>
-              <span className="text-slate-500 dark:text-slate-400">
-                BTC{' '}
-                <strong className="text-slate-900 dark:text-slate-100">
-                  {fmtUsd(btcUsdSim)}
-                </strong>
-              </span>
-            </div>
-
+          {/* Primary Actions + Compact Overflow Menu */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition-colors"
             >
               <PencilLine className="w-3.5 h-3.5" />
-              Update Balances
+              <span>Update</span>
             </button>
 
             <button
               type="button"
-              onClick={() => syncSheet(true)}
+              onClick={() => syncSheet(true, data.spreadsheetId)}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 transition-colors disabled:opacity-50"
+              className="p-2 sm:px-3 sm:py-1.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 disabled:opacity-50"
+              aria-label="Refresh from Google Sheets"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setSimulatorOpen((o) => !o)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                simulatorOpen || computed.isModified
-                  ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              What-If
-            </button>
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((o) => !o)}
+                className="p-2 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800"
+                aria-label="More options"
+                aria-expanded={menuOpen}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setPrivacyMode((p) => !p)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800"
-              title="Toggle privacy blur"
-            >
-              {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{privacyMode ? 'Show €' : 'Hide €'}</span>
-            </button>
+              {menuOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl py-1.5 z-30 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrivacyMode((p) => !p);
+                      setMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {privacyMode ? 'Show € values' : 'Hide € values'}
+                    </span>
+                  </button>
 
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              className="p-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800"
-              aria-label="Toggle theme"
-            >
-              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDarkMode((d) => !d);
+                      setMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                    {darkMode ? 'Light mode' : 'Dark mode'}
+                  </button>
 
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="p-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-500 hover:text-rose-600 border border-slate-200 dark:border-slate-800"
-              title="Sign out"
-              aria-label="Sign out"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
+                  <a
+                    href={sheetUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setMenuOpen(false)}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-indigo-600 dark:text-indigo-400"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Open Google Sheet
+                  </a>
+
+                  {availableSheets.length > 1 && (
+                    <div className="px-3.5 py-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                      <label className="text-[11px] text-slate-400 block">Switch Sheet</label>
+                      <select
+                        value={data.spreadsheetId}
+                        onChange={(e) => {
+                          setSpreadsheetInput(e.target.value);
+                          setMenuOpen(false);
+                          syncSheet(true, e.target.value);
+                        }}
+                        className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-1 text-xs"
+                      >
+                        {availableSheets.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="border-t border-slate-100 dark:border-slate-800 mt-1 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="w-full px-3.5 py-2 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center gap-2"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Sign out
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
+        {/* Desktop Tab Pills */}
+        <nav
+          aria-label="Dashboard sections"
+          className="hidden md:flex items-center justify-between gap-4"
+        >
+          <div className="inline-flex rounded-xl p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 gap-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="text-xs text-slate-400 tabular-nums">
+            Synced{' '}
+            {new Date(data.syncedAt).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
+        </nav>
+
+        {/* Alerts / Toast */}
         {errorMsg && (
           <div
             role="alert"
@@ -649,7 +802,7 @@ export default function App() {
             <span>{errorMsg}</span>
             {needsAuth && (
               <GoogleAuthorizeButton
-                onClick={() => syncSheet(true)}
+                onClick={() => syncSheet(true, data.spreadsheetId)}
                 label="Re-authorize Google"
               />
             )}
@@ -663,735 +816,92 @@ export default function App() {
           </div>
         )}
 
-        {simulatorOpen && (
-          <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  What-If Scenario Simulator
-                </span>
-                {computed.isModified && (
-                  <span className="text-xs font-medium tabular-nums px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
-                    vs Live Sheet: {fmtEurSigned(computed.nwDelta)} Net Worth ·{' '}
-                    {fmtEurSigned(computed.gapDelta)} Target Gap
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBtcUsdSim(Math.round(data.btcUsd));
-                    setStocksPctSim(0);
-                    setIncludeUniFund(data.uniFundEur > 0);
-                  }}
-                  className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
-                >
-                  Reset to Live
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBtcUsdSim(Math.round(data.btcUsd));
-                    setStocksPctSim(0);
-                    setIncludeUniFund(true);
-                  }}
-                  className="px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  + €90k Education
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBtcUsdSim(75000);
-                    setStocksPctSim(0);
-                    setIncludeUniFund(false);
-                  }}
-                  className="px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  BTC $75k
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBtcUsdSim(100000);
-                    setStocksPctSim(0);
-                    setIncludeUniFund(true);
-                  }}
-                  className="px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  BTC $100k + Edu
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="btc-sim" className="text-slate-500 dark:text-slate-400 font-medium">
-                    BTC Price ({(data.btcPersonalQty + data.btcLongTermQty).toFixed(3)} BTC)
-                  </label>
-                  <span className="font-mono font-semibold tabular-nums">{fmtUsd(btcUsdSim)}</span>
-                </div>
-                <input
-                  id="btc-sim"
-                  type="range"
-                  min={25000}
-                  max={150000}
-                  step={500}
-                  value={btcUsdSim}
-                  onChange={(e) => setBtcUsdSim(Number(e.target.value))}
-                  className="w-full accent-indigo-600 cursor-pointer"
-                />
-                <div className="flex justify-between text-xs text-slate-400 tabular-nums">
-                  <span>$25k</span>
-                  <span>Live: {fmtUsd(data.btcUsd)}</span>
-                  <span>$150k</span>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <label
-                    htmlFor="stocks-sim"
-                    className="text-slate-500 dark:text-slate-400 font-medium"
-                  >
-                    Stocks Move
-                  </label>
-                  <span className="font-mono font-semibold tabular-nums">
-                    {stocksPctSim > 0 ? `+${stocksPctSim}%` : `${stocksPctSim}%`} (
-                    {fmtCompactEur(computed.otherStocks)})
-                  </span>
-                </div>
-                <input
-                  id="stocks-sim"
-                  type="range"
-                  min={-40}
-                  max={60}
-                  step={1}
-                  value={stocksPctSim}
-                  onChange={(e) => setStocksPctSim(Number(e.target.value))}
-                  className="w-full accent-indigo-600 cursor-pointer"
-                />
-                <div className="flex justify-between text-xs text-slate-400 tabular-nums">
-                  <span>-40%</span>
-                  <span>0%</span>
-                  <span>+60%</span>
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex flex-col justify-between">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-medium">Include {L.uniFund}</div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      Model €90,000 education reserve in target
-                    </div>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={includeUniFund}
-                      onChange={(e) => setIncludeUniFund(e.target.checked)}
-                      className="sr-only peer"
-                    />
-                    <div className="w-10 h-5 rounded-full bg-slate-300 dark:bg-slate-700 peer-checked:bg-indigo-600 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:after:translate-x-5" />
-                  </label>
-                </div>
-                <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    Sheet default: {fmtEur(data.uniFundEur)}
-                  </span>
-                  <span className="font-medium tabular-nums text-indigo-600 dark:text-indigo-400">
-                    {includeUniFund ? `Included (${fmtEur(computed.uniFund)})` : 'Excluded (€0)'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </section>
+        {/* Active View */}
+        {activeTab === 'overview' && (
+          <OverviewTab
+            data={data}
+            computed={computed}
+            privacyMode={privacyMode}
+            onNavigate={setActiveTab}
+            onLogSnapshot={handleRequestLogSnapshot}
+          />
         )}
 
-        {/* Executive KPI Strip */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-          <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Net Worth
-              </span>
-              <span className="text-xs font-medium tabular-nums px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                {computed.debtRatio.toFixed(1)}% debt
-              </span>
-            </div>
-            <div className={`text-2xl font-semibold tracking-tight tabular-nums ${moneyCls}`}>
-              {fmtEur(computed.netWorth)}
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              <span className={moneyCls}>{fmtCompactEur(computed.totalAssets)}</span> assets ·{' '}
-              <span className={moneyCls}>{fmtCompactEur(computed.totalLiabilities)}</span>{' '}
-              liabilities
-            </div>
-          </article>
+        {activeTab === 'fire' && (
+          <FireGoalsTab
+            data={data}
+            computed={computed}
+            privacyMode={privacyMode}
+            showZeroRows={showZeroRows}
+            btcUsdSim={btcUsdSim}
+            stocksPctSim={stocksPctSim}
+            includeUniFund={includeUniFund}
+            mortgagesPaidOff={mortgagesPaidOff}
+            includeDrawdown={includeDrawdown}
+            onChangeBtcUsd={setBtcUsdSim}
+            onChangeStocksPct={setStocksPctSim}
+            onToggleUniFund={setIncludeUniFund}
+            onToggleMortgagesPaidOff={setMortgagesPaidOff}
+            onToggleDrawdown={setIncludeDrawdown}
+            onResetSim={() => resetSim()}
+          />
+        )}
 
-          <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Post-Works Liquid
-              </span>
-              <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                Net of near-term
-              </span>
-            </div>
-            <div className={`text-2xl font-semibold tracking-tight tabular-nums ${moneyCls}`}>
-              {fmtEur(computed.postWorksLiquid)}
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              <span className={moneyCls}>{fmtCompactEur(computed.totalAvailableLiquid)}</span>{' '}
-              liquid −{' '}
-              <span className={moneyCls}>{fmtCompactEur(computed.totalNearTermNeeds)}</span> needs
-            </div>
-          </article>
+        {activeTab === 'portfolio' && (
+          <PortfolioTab
+            data={data}
+            computed={computed}
+            privacyMode={privacyMode}
+            showZeroRows={showZeroRows}
+            onToggleZeroRows={() => setShowZeroRows((z) => !z)}
+          />
+        )}
 
-          <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Earmarked Cash vs Needs
-              </span>
-              <span
-                className={`text-xs font-semibold tabular-nums px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 ${
-                  computed.difVsWorks >= 0
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-amber-600 dark:text-amber-400'
+        {activeTab === 'analysis' && (
+          <AnalysisTab
+            data={data}
+            computed={computed}
+            privacyMode={privacyMode}
+            onFixLiquidFormula={handleRequestFixFormula}
+            onLogSnapshot={handleRequestLogSnapshot}
+          />
+        )}
+      </div>
+
+      {/* Sticky Mobile Bottom Tab Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-2 py-1.5"
+      >
+        <div className="grid grid-cols-4 gap-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/50'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                {computed.worksEarmarkPct.toFixed(1)}%
-              </span>
-            </div>
-            <div
-              className={`text-2xl font-semibold tracking-tight tabular-nums ${
-                computed.difVsWorks >= 0
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-amber-600 dark:text-amber-400'
-              } ${moneyCls}`}
-            >
-              {fmtEurSigned(computed.difVsWorks)}
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              <span className={moneyCls}>
-                {fmtCompactEur(data.companySharesAfterTaxEur + data.earmarkedCashEur)}
-              </span>{' '}
-              earmarked vs{' '}
-              <span className={moneyCls}>{fmtCompactEur(data.worksOutOfPocketEur)}</span> needed
-            </div>
-          </article>
-
-          <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Long-Term Target
-              </span>
-              <span
-                className={`text-xs font-semibold tabular-nums px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 ${freedomTextCls}`}
-              >
-                {computed.fundedPct.toFixed(1)}% funded
-              </span>
-            </div>
-            <div
-              className={`text-2xl font-semibold tracking-tight tabular-nums ${freedomTextCls} ${moneyCls}`}
-            >
-              {fmtEurSigned(computed.longTermSurplus)}
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {computed.longTermSurplus >= 0
-                ? 'Target exceeded'
-                : `+${computed.growthNeeded.toFixed(2)}% portfolio growth needed`}
-            </div>
-          </article>
-        </section>
-
-        {/* Two-Horizon Goals Row */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4 shadow-sm">
-            <div className="space-y-3.5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    {L.nearTermTitle}
-                  </div>
-                  <h2 className="text-base font-semibold mt-0.5">Near-Term Cash Runway</h2>
-                </div>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 tabular-nums">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  {computed.totalNearTermNeeds > 0
-                    ? `${(computed.totalAvailableLiquid / computed.totalNearTermNeeds).toFixed(1)}×`
-                    : '∞'}{' '}
-                  liquid cover
-                </span>
-              </div>
-
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    Earmarked Cash vs Out-of-Pocket Need
-                  </span>
-                  <span className="font-semibold tabular-nums">
-                    {computed.worksEarmarkPct.toFixed(1)}%{' '}
-                    <span className="text-amber-600 dark:text-amber-400 font-normal">
-                      (<span className={moneyCls}>{fmtEurSigned(computed.difVsWorks)}</span>)
-                    </span>
-                  </span>
-                </div>
-                <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-indigo-500 transition-all duration-200"
-                    style={{ width: `${Math.min(100, Math.max(0, computed.worksEarmarkPct))}%` }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  <span>
-                    Earmarked:{' '}
-                    <strong className={`text-slate-900 dark:text-slate-100 ${moneyCls}`}>
-                      {fmtEur(data.companySharesAfterTaxEur + data.earmarkedCashEur)}
-                    </strong>
-                  </span>
-                  <span>
-                    Needed:{' '}
-                    <strong className={`text-slate-900 dark:text-slate-100 ${moneyCls}`}>
-                      {fmtEur(data.worksOutOfPocketEur)}
-                    </strong>
-                  </span>
-                  <span>
-                    Broker cash:{' '}
-                    <strong className={`text-slate-900 dark:text-slate-100 ${moneyCls}`}>
-                      {fmtEur(data.cashBrokersEur)}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
-                    Needs
-                  </div>
-                  <div className="space-y-1.5 text-xs sm:text-sm">
-                    <div className="flex justify-between gap-2">
-                      <span>{L.worksNeed}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.worksOutOfPocketEur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
-                      <span>{L.shortTermTaxes}</span>
-                      <span className={`font-mono tabular-nums ${moneyCls}`}>
-                        {fmtEur(data.shortTermTaxesEur)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between text-xs sm:text-sm font-semibold">
-                    <span>Total Needs</span>
-                    <span className={`font-mono tabular-nums ${moneyCls}`}>
-                      {fmtEur(computed.totalNearTermNeeds)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
-                    Available Liquid
-                  </div>
-                  <div className="space-y-1.5 text-xs sm:text-sm">
-                    <div className="flex justify-between gap-2">
-                      <span>{L.otherStocks}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(computed.otherStocks)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>{L.earmarkedCash}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.earmarkedCashEur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>
-                        {L.btcPersonal}{' '}
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                          ({data.btcPersonalQty.toFixed(3)})
-                        </span>
-                      </span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(computed.btcPersonal)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>{L.cashBrokers}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.cashBrokersEur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
-                      <span>{L.companySharesAfterTax}</span>
-                      <span className={`font-mono tabular-nums ${moneyCls}`}>
-                        {fmtEur(data.companySharesAfterTaxEur)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between text-xs sm:text-sm font-semibold">
-                    <span>Total Liquid</span>
-                    <span className={`font-mono tabular-nums ${moneyCls}`}>
-                      {fmtEur(computed.totalAvailableLiquid)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-slate-100 dark:bg-slate-800/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                Post-Works Liquid Portfolio
-              </span>
-              <span className={`text-sm font-semibold font-mono tabular-nums ${moneyCls}`}>
-                {fmtEur(computed.postWorksLiquid)}
-              </span>
-            </div>
-          </article>
-
-          <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4 shadow-sm">
-            <div className="space-y-3.5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    {L.longTermTitle}
-                  </div>
-                  <h2 className="text-base font-semibold mt-0.5">Debt-Free &amp; Long-Term Target</h2>
-                </div>
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 tabular-nums ${freedomTextCls}`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${freedomBgCls}`} />
-                  {computed.longTermSurplus >= 0
-                    ? 'Target funded'
-                    : `+${computed.growthNeeded.toFixed(2)}% growth to close`}
-                </span>
-              </div>
-
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    Long-Term Available vs Target Needs
-                  </span>
-                  <span className="font-semibold tabular-nums">
-                    {computed.fundedPct.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-200 ${freedomBgCls}`}
-                    style={{ width: `${Math.min(100, Math.max(0, computed.fundedPct))}%` }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  <span>
-                    Available:{' '}
-                    <strong className={`text-slate-900 dark:text-slate-100 ${moneyCls}`}>
-                      {fmtEur(computed.totalLongTermAvailable)}
-                    </strong>
-                  </span>
-                  <span>
-                    Target:{' '}
-                    <strong className={`text-slate-900 dark:text-slate-100 ${moneyCls}`}>
-                      {fmtEur(computed.totalLongTermNeeds)}
-                    </strong>
-                  </span>
-                  {computed.breakevenBtcUsd !== null ? (
-                    <span>
-                      BTC breakeven:{' '}
-                      <strong className="text-slate-900 dark:text-slate-100">
-                        {fmtUsd(computed.breakevenBtcUsd)}
-                      </strong>
-                    </span>
-                  ) : (
-                    <span>
-                      Buffer:{' '}
-                      <strong className={`text-emerald-600 dark:text-emerald-400 ${moneyCls}`}>
-                        {fmtEurSigned(computed.longTermSurplus)}
-                      </strong>
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
-                    Needs
-                  </div>
-                  <div className="space-y-1.5 text-xs sm:text-sm">
-                    <div className="flex justify-between gap-2">
-                      <span>{L.mortgage2}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.mortgage2Eur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>{L.mortgage3}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.mortgage3Eur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>{L.mortgage1}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.mortgage1Eur)}
-                      </span>
-                    </div>
-                    <div
-                      className={`flex justify-between gap-2 ${
-                        includeUniFund ? '' : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      <span>{L.uniFund}</span>
-                      <span
-                        className={`font-mono tabular-nums ${includeUniFund ? 'font-medium' : ''} ${moneyCls}`}
-                      >
-                        {fmtEur(computed.uniFund)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between text-xs sm:text-sm font-semibold">
-                    <span>Total Target</span>
-                    <span className={`font-mono tabular-nums ${moneyCls}`}>
-                      {fmtEur(computed.totalLongTermNeeds)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
-                    Available
-                  </div>
-                  <div className="space-y-1.5 text-xs sm:text-sm">
-                    <div className="flex justify-between gap-2">
-                      <span>Post-works liquid portfolio</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(computed.postWorksLiquid)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>
-                        {L.btcLongTerm}{' '}
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                          ({data.btcLongTermQty.toFixed(2)} BTC)
-                        </span>
-                      </span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(computed.btcLongTerm)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
-                      <span>{L.pensions} (excluded)</span>
-                      <span className={`font-mono tabular-nums ${moneyCls}`}>
-                        {fmtEur(data.pensionsEur)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between text-xs sm:text-sm font-semibold">
-                    <span>Total Available</span>
-                    <span className={`font-mono tabular-nums ${moneyCls}`}>
-                      {fmtEur(computed.totalLongTermAvailable)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-slate-100 dark:bg-slate-800/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                Long-Term Surplus / (Shortfall)
-              </span>
-              <span
-                className={`text-sm font-semibold font-mono tabular-nums ${freedomTextCls} ${moneyCls}`}
-              >
-                {fmtEurSigned(computed.longTermSurplus)}
-              </span>
-            </div>
-          </article>
-        </section>
-
-        {/* Balance Sheet & Allocation */}
-        <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <article className="xl:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  2 · Balance Sheet
-                </div>
-                <h2 className="text-base font-semibold mt-0.5">Assets vs. Liabilities</h2>
-              </div>
-              <div className="text-right">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Equity Ratio</div>
-                <div className="text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {computed.equityRatio.toFixed(1)}% net equity
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
-                <div
-                  className="h-full bg-indigo-500 transition-all duration-200"
-                  style={{ width: `${computed.equityRatio.toFixed(2)}%` }}
-                />
-                <div
-                  className="h-full bg-rose-500/80 transition-all duration-200"
-                  style={{ width: `${computed.debtRatio.toFixed(2)}%` }}
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-sm bg-indigo-500" />
-                  Net Worth:{' '}
-                  <strong className={`text-slate-900 dark:text-slate-100 ${moneyCls}`}>
-                    {fmtEur(computed.netWorth)}
-                  </strong>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-sm bg-rose-500/80" />
-                  Liabilities:{' '}
-                  <strong className={`text-slate-900 dark:text-slate-100 ${moneyCls}`}>
-                    {fmtEur(computed.totalLiabilities)}
-                  </strong>
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-1">
-              <div className="space-y-2">
-                <div className="flex justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
-                  <span>Assets</span>
-                  <span>EUR</span>
-                </div>
-                <div className="space-y-1.5 text-xs sm:text-sm">
-                  <div className="flex justify-between gap-2">
-                    <span>{L.realEstate}</span>
-                    <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                      {fmtEur(data.realEstateEur)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>{L.pensions}</span>
-                    <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                      {fmtEur(data.pensionsEur)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>{L.otherStocks}</span>
-                    <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                      {fmtEur(computed.otherStocks)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>Cash</span>
-                    <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                      {fmtEur(data.totalCashEur)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>Bitcoin (all)</span>
-                    <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                      {fmtEur(computed.btcAll)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
-                    <span>{L.companySharesPreTax}</span>
-                    <span className={`font-mono tabular-nums ${moneyCls}`}>
-                      {fmtEur(data.companySharesPreTaxEur)}
-                    </span>
-                  </div>
-                </div>
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between text-xs sm:text-sm font-semibold">
-                  <span>Total Assets</span>
-                  <span className={`font-mono tabular-nums ${moneyCls}`}>
-                    {fmtEur(computed.totalAssets)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-2 flex flex-col justify-between">
-                <div className="space-y-2">
-                  <div className="flex justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
-                    <span>Liabilities</span>
-                    <span>EUR</span>
-                  </div>
-                  <div className="space-y-1.5 text-xs sm:text-sm">
-                    <div className="flex justify-between gap-2">
-                      <span>{L.mortgage2}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.mortgage2Eur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>{L.worksNeed}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.worksOutOfPocketEur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>{L.mortgage3}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.mortgage3Eur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span>{L.mortgage1}</span>
-                      <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                        {fmtEur(data.mortgage1Eur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
-                      <span>{L.estTaxGains}</span>
-                      <span className={`font-mono tabular-nums ${moneyCls}`}>
-                        {fmtEur(data.estTaxGainsEur)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
-                      <span>{L.shortTermTaxes}</span>
-                      <span className={`font-mono tabular-nums ${moneyCls}`}>
-                        {fmtEur(data.shortTermTaxesEur)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between text-xs sm:text-sm font-semibold">
-                  <span>Total Liabilities</span>
-                  <span className={`font-mono tabular-nums ${moneyCls}`}>
-                    {fmtEur(computed.totalLiabilities)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </article>
-
-          <AllocationCard
-            googlePreTaxEur={data.companySharesPreTaxEur}
-            otherStocksEur={computed.otherStocks}
-            btcAllEur={computed.btcAll}
-            totalCashEur={data.totalCashEur}
-            pensionsEur={data.pensionsEur}
-            realEstateEur={data.realEstateEur}
-            totalLiquidAll={computed.totalLiquidAll}
-            totalAssets={computed.totalAssets}
-            privacyMode={privacyMode}
-          />
-        </section>
-      </div>
+                <Icon className="w-4 h-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <UpdateDrawer
         open={drawerOpen}
         data={data}
         onClose={() => setDrawerOpen(false)}
         onRequestSave={(actionDescription, updates) =>
-          setPendingWrite({ actionDescription, updates })
+          setPendingWrite({ kind: 'cells', actionDescription, updates })
         }
       />
 

@@ -10,14 +10,18 @@ interface Props {
   onConfirm: () => void;
 }
 
-function fmtVal(val: number, unit: SheetCellUpdate['unit']): string {
+function fmtVal(val: number | string, unit: SheetCellUpdate['unit']): string {
+  if (typeof val === 'string') return val;
   if (unit === 'EUR') {
     return `€${val.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
   }
   if (unit === 'BTC') {
     return `${val.toLocaleString('en-US', { maximumFractionDigits: 6 })} BTC`;
   }
-  return `${val.toLocaleString('en-US', { maximumFractionDigits: 4 })} sh`;
+  if (unit === 'shares') {
+    return `${val.toLocaleString('en-US', { maximumFractionDigits: 4 })} sh`;
+  }
+  return String(val);
 }
 
 export function ConfirmWriteModal({
@@ -51,7 +55,7 @@ export function ConfirmWriteModal({
             <span className="font-medium text-slate-800 dark:text-slate-200">
               {spreadsheetTitle}
             </span>{' '}
-            ({updates.length} {updates.length === 1 ? 'cell' : 'cells'}). Formulas remain untouched.
+            ({updates.length} {updates.length === 1 ? 'item' : 'items'}).
           </p>
         </div>
 
@@ -62,12 +66,16 @@ export function ConfirmWriteModal({
                 <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
                   {u.label}
                 </div>
-                <div className="font-mono text-slate-500 dark:text-slate-400">{u.range}</div>
+                <div className="font-mono text-slate-500 dark:text-slate-400 truncate">
+                  {u.range}
+                </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
-                <span className="text-slate-400 line-through">{fmtVal(u.oldValue, u.unit)}</span>
-                <span className="text-slate-400">→</span>
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+              <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums max-w-[55%]">
+                <span className="text-slate-400 line-through truncate">
+                  {fmtVal(u.oldValue, u.unit)}
+                </span>
+                <span className="text-slate-400 shrink-0">→</span>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400 truncate">
                   {fmtVal(u.newValue, u.unit)}
                 </span>
               </div>
