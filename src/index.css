@@ -1,0 +1,23 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.privacy-blur {
+  filter: blur(7px);
+  user-select: none;
+}
+
+.donut-segment {
+  transition: stroke-width 150ms ease, opacity 150ms ease;
+  cursor: pointer;
+}
