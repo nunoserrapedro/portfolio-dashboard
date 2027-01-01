@@ -48,6 +48,7 @@ export interface ExpensesMonthBundle {
   budgets: FireBudgetRow[];
   connections: BankConnection[];
   transactions: ExpenseTransaction[];
+  ytdTransactions: ExpenseTransaction[];
 }
 
 function getMonthBounds(monthYm: string): { start: string; end: string } {
@@ -66,6 +67,7 @@ export async function fetchExpensesMonthData(monthYm: string): Promise<ExpensesM
   if (!supabase) throw new Error('Supabase is not configured.');
 
   const { start, end } = getMonthBounds(monthYm);
+  const yearStart = `${monthYm.slice(0, 4)}-01-01`;
 
   // Load budgets first; if empty for this owner, seed default 2027 categories + transfer rules once
   let { data: budgets, error: budgetErr } = await supabase
@@ -86,24 +88,47 @@ export async function fetchExpensesMonthData(monthYm: string): Promise<ExpensesM
     budgets = reloaded.data || [];
   }
 
-  const [connRes, txRes] = await Promise.all([
-    supabase
-      .from('bank_connections')
-      .select('*')
-      .in('status', ['active', 'expired', 'error'])
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('transactions')
-      .select(
-        'id, user_id, account_uid, external_tx_id, booking_date, value_date, amount_eur, currency, merchant_name, description, category, is_excluded, exclusion_reason, created_at'
-      )
-      .gte('booking_date', start)
-      .lte('booking_date', end)
-      .order('booking_date', { ascending: false }),
-  ]);
+  const connPromise = supabase
+    .from('bank_connections')
+    .select('*')
+    .in('status', ['active', 'expired', 'error'])
+    .order('created_at', { ascending: false });
+
+  // Paginate YTD transactions (PostgREST default cap is 1000 rows/request)
+  const fetchYtdTransactions = async (): Promise<ExpenseTransaction[]> => {
+    const all: ExpenseTransaction[] = [];
+    const pageSize = 1000;
+    for (let page = 0; page < 10; page++) {
+      const from = page * pageSize;
+      const to = from + pageSize - 1;
+      const { data, error } = await supabase
+        .from('transactions')
+        .select(
+          'id, user_id, account_uid, external_tx_id, booking_date, value_date, amount_eur, currency, merchant_name, description, category, is_excluded, exclusion_reason, created_at'
+        )
+        .gte('booking_date', yearStart)
+        .lte('booking_date', end)
+        .order('booking_date', { ascending: false })
+        .range(from, to);
+
+      if (error) throw new Error(`Failed to load transactions: ${error.message}`);
+      const batch = (data || []).map((t) => ({
+        ...t,
+        amount_eur: Number(t.amount_eur),
+      })) as ExpenseTransaction[];
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+    }
+    return all;
+  };
+
+  const [connRes, ytdTransactions] = await Promise.all([connPromise, fetchYtdTransactions()]);
 
   if (connRes.error) throw new Error(`Failed to load bank connections: ${connRes.error.message}`);
-  if (txRes.error) throw new Error(`Failed to load transactions: ${txRes.error.message}`);
+
+  const monthTransactions = ytdTransactions.filter(
+    (t) => t.booking_date >= start && t.booking_date <= end
+  );
 
   return {
     budgets: (budgets || []).map((b) => ({
@@ -111,10 +136,8 @@ export async function fetchExpensesMonthData(monthYm: string): Promise<ExpensesM
       monthly_budget_eur: Number(b.monthly_budget_eur),
     })) as FireBudgetRow[],
     connections: (connRes.data || []) as BankConnection[],
-    transactions: (txRes.data || []).map((t) => ({
-      ...t,
-      amount_eur: Number(t.amount_eur),
-    })) as ExpenseTransaction[],
+    transactions: monthTransactions,
+    ytdTransactions,
   };
 }
 

@@ -45,6 +45,18 @@ const EXCLUDED_OPTION = '__EXCLUDE__';
 const UNCATEGORIZED_OPTION = '__UNCATEGORIZED__';
 const INCOME_CATEGORIES = ['Income — Rental', 'Income — Other'] as const;
 
+// Lumpy / seasonal / 10-month categories best tracked against their full annual cap
+const ANNUAL_CATEGORIES = new Set<string>([
+  'Private school ×3 (Salesianos)',
+  'Travel',
+  'Personal Insurance (Home, Health, Life, Audi)',
+  'IMI / Property Taxes',
+  'School Extras',
+  'Maintenance Reserve',
+  'Car Running Costs (Audi maint/tires/IUC/tolls)',
+  'Medical & Dental',
+]);
+
 const BANK_PRESETS = [
   { name: 'Novobanco', country: 'PT', subtitle: 'Portugal · Personal Banking (PSD2)' },
   { name: 'Revolut', country: 'PT', subtitle: 'Revolut Bank UAB · Portugal (PSD2)' },
@@ -83,9 +95,11 @@ export function ExpensesTab({ privacyMode }: Props) {
 
   // Month & data state
   const [monthYm, setMonthYm] = useState<string>(() => currentMonthYm());
+  const [periodMode, setPeriodMode] = useState<'MONTH' | 'YTD'>('MONTH');
   const [budgets, setBudgets] = useState<FireBudgetRow[]>([]);
   const [connections, setConnections] = useState<BankConnection[]>([]);
   const [transactions, setTransactions] = useState<ExpenseTransaction[]>([]);
+  const [ytdTransactions, setYtdTransactions] = useState<ExpenseTransaction[]>([]);
   const [loadingData, setLoadingData] = useState<boolean>(false);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -161,6 +175,7 @@ export function ExpensesTab({ privacyMode }: Props) {
       setBudgets(bundle.budgets);
       setConnections(bundle.connections);
       setTransactions(bundle.transactions);
+      setYtdTransactions(bundle.ytdTransactions);
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Failed to load expenses.');
     } finally {
@@ -408,7 +423,9 @@ export function ExpensesTab({ privacyMode }: Props) {
 
   // Aggregated metrics (outflows only for spend, inflows tracked separately, transfers excluded)
   const analytics = useMemo(() => {
-    const activeTxs = transactions.filter((t) => !t.is_excluded);
+    const monthsElapsed = Math.max(1, Number(monthYm.split('-')[1]) || 1);
+    const periodTxs = periodMode === 'YTD' ? ytdTransactions : transactions;
+    const activeTxs = periodTxs.filter((t) => !t.is_excluded);
     const spendTxs = activeTxs.filter((t) => t.amount_eur < 0);
     const totalInflows = activeTxs
       .filter((t) => t.amount_eur > 0)
@@ -430,20 +447,45 @@ export function ExpensesTab({ privacyMode }: Props) {
       }
     }
 
-    const totalBudget = budgets.reduce((sum, b) => sum + b.monthly_budget_eur, 0);
+    // Always compute YTD spend per category so lumpy Annual categories show YTD progress in Month view too
+    const ytdSpendByCategory = new Map<string, number>();
+    for (const tx of ytdTransactions) {
+      if (tx.is_excluded || tx.amount_eur >= 0 || !tx.category) continue;
+      ytdSpendByCategory.set(
+        tx.category,
+        (ytdSpendByCategory.get(tx.category) || 0) + Math.abs(tx.amount_eur)
+      );
+    }
+
+    const monthlyTotalBudget = budgets.reduce((sum, b) => sum + b.monthly_budget_eur, 0);
+    const annualTotalBudget = monthlyTotalBudget * 12;
+    const totalBudget =
+      periodMode === 'YTD' ? monthlyTotalBudget * monthsElapsed : monthlyTotalBudget;
     const varianceEur = totalBudget - totalActualSpend; // positive = under budget
     const variancePct = totalBudget > 0 ? (varianceEur / totalBudget) * 100 : 0;
 
     const categoryRows = budgets.map((b) => {
+      const isAnnual = ANNUAL_CATEGORIES.has(b.category);
+      const annualCap = b.monthly_budget_eur * 12;
+      const ytdActual = ytdSpendByCategory.get(b.category) || 0;
       const actual = spendByCategory.get(b.category) || 0;
-      const variance = b.monthly_budget_eur - actual;
-      const pctUsed = b.monthly_budget_eur > 0 ? (actual / b.monthly_budget_eur) * 100 : 0;
+      const budget =
+        periodMode === 'YTD'
+          ? isAnnual
+            ? annualCap
+            : b.monthly_budget_eur * monthsElapsed
+          : b.monthly_budget_eur;
+      const variance = budget - actual;
+      const pctUsed = budget > 0 ? (actual / budget) * 100 : 0;
       return {
         category: b.category,
-        budget: b.monthly_budget_eur,
+        budget,
         actual,
         variance,
         pctUsed,
+        isAnnual,
+        annualCap,
+        ytdActual,
       };
     });
 
@@ -454,6 +496,9 @@ export function ExpensesTab({ privacyMode }: Props) {
         actual: uncategorizedSpend,
         variance: -uncategorizedSpend,
         pctUsed: 100,
+        isAnnual: false,
+        annualCap: 0,
+        ytdActual: uncategorizedSpend,
       });
     }
 
@@ -469,6 +514,8 @@ export function ExpensesTab({ privacyMode }: Props) {
     }).length;
 
     return {
+      monthsElapsed,
+      annualTotalBudget,
       totalActualSpend,
       totalInflows,
       totalBudget,
@@ -479,11 +526,12 @@ export function ExpensesTab({ privacyMode }: Props) {
       maxBarValue,
       expiringCount,
     };
-  }, [transactions, budgets, connections]);
+  }, [transactions, ytdTransactions, budgets, connections, periodMode, monthYm]);
 
   const filteredTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return transactions.filter((tx) => {
+    const source = periodMode === 'YTD' ? ytdTransactions : transactions;
+    return source.filter((tx) => {
       if (!showExcluded && tx.is_excluded) return false;
       if (flowFilter === 'EXPENSES' && tx.amount_eur >= 0) return false;
       if (flowFilter === 'INCOME' && tx.amount_eur <= 0) return false;
@@ -498,7 +546,7 @@ export function ExpensesTab({ privacyMode }: Props) {
       }
       return true;
     });
-  }, [transactions, showExcluded, flowFilter, categoryFilter, searchQuery]);
+  }, [transactions, ytdTransactions, periodMode, showExcluded, flowFilter, categoryFilter, searchQuery]);
 
   // 1. Unconfigured Supabase notice (never crashes the rest of the dashboard)
   if (!isSupabaseConfigured()) {
@@ -685,30 +733,54 @@ export function ExpensesTab({ privacyMode }: Props) {
     <div className="space-y-5">
       {/* Expenses Top Control Bar */}
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setMonthYm((m) => shiftMonth(m, -1))}
-            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800"
-            aria-label="Previous month"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <input
-            type="month"
-            value={monthYm}
-            onChange={(e) => e.target.value && setMonthYm(e.target.value)}
-            aria-label="Select month"
-            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-          <button
-            type="button"
-            onClick={() => setMonthYm((m) => shiftMonth(m, 1))}
-            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800"
-            aria-label="Next month"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setMonthYm((m) => shiftMonth(m, -1))}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800"
+              aria-label="Previous month"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <input
+              type="month"
+              value={monthYm}
+              onChange={(e) => e.target.value && setMonthYm(e.target.value)}
+              aria-label="Select month"
+              className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={() => setMonthYm((m) => shiftMonth(m, 1))}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800"
+              aria-label="Next month"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5 text-xs font-medium">
+            {(
+              [
+                ['MONTH', 'Month'],
+                ['YTD', 'YTD'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setPeriodMode(mode)}
+                className={`px-2.5 py-1 rounded-md transition-colors ${
+                  periodMode === mode
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -789,7 +861,7 @@ export function ExpensesTab({ privacyMode }: Props) {
         <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Actual Spend
+              {periodMode === 'YTD' ? `YTD Actual Spend (${monthYm.slice(0, 4)})` : 'Actual Spend'}
             </span>
             <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
               Excl. transfers
@@ -801,7 +873,9 @@ export function ExpensesTab({ privacyMode }: Props) {
           <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             <span>
               {analytics.totalBudget > 0
-                ? `${((analytics.totalActualSpend / analytics.totalBudget) * 100).toFixed(1)}% of monthly budget`
+                ? `${((analytics.totalActualSpend / analytics.totalBudget) * 100).toFixed(1)}% of ${
+                    periodMode === 'YTD' ? 'YTD' : 'monthly'
+                  } budget`
                 : 'No budget rows'}
             </span>
             {analytics.totalInflows > 0 && (
@@ -822,7 +896,9 @@ export function ExpensesTab({ privacyMode }: Props) {
         <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Monthly FIRE Budget
+              {periodMode === 'YTD'
+                ? `YTD FIRE Budget (${analytics.monthsElapsed} mo${analytics.monthsElapsed === 1 ? '' : 's'})`
+                : 'Monthly FIRE Budget'}
             </span>
             <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
               {budgets.length} categories
@@ -831,15 +907,17 @@ export function ExpensesTab({ privacyMode }: Props) {
           <div className={`text-2xl font-semibold tracking-tight tabular-nums ${moneyCls}`}>
             {fmtEur(analytics.totalBudget)}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            Personal household 2027 plan
+          <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {periodMode === 'YTD'
+              ? `Annual plan: ${fmtEur(analytics.annualTotalBudget)}/yr`
+              : `Annual plan: ${fmtEur(analytics.annualTotalBudget)}/yr`}
           </div>
         </article>
 
         <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Budget Variance
+              {periodMode === 'YTD' ? 'YTD Budget Variance' : 'Budget Variance'}
             </span>
             <span
               className={`text-xs font-semibold tabular-nums px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 ${
@@ -862,7 +940,13 @@ export function ExpensesTab({ privacyMode }: Props) {
             {fmtEurSigned(analytics.varianceEur)}
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            {variancePositive ? 'Under budget this month' : 'Over budget this month'}
+            {periodMode === 'YTD'
+              ? variancePositive
+                ? 'Under YTD budget'
+                : 'Over YTD budget'
+              : variancePositive
+              ? 'Under budget this month'
+              : 'Over budget this month'}
           </div>
         </article>
 
@@ -899,14 +983,18 @@ export function ExpensesTab({ privacyMode }: Props) {
         </article>
       </section>
 
-      {/* Category Variance Chart & Table (All 21 Categories) */}
+      {/* Category Variance Chart & Table */}
       <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Category Variance · {monthYm}
+              Category Variance · {periodMode === 'YTD' ? `YTD through ${monthYm}` : monthYm}
             </div>
-            <h2 className="text-base font-semibold mt-0.5">Actual vs. Budget by Category</h2>
+            <h2 className="text-base font-semibold mt-0.5">
+              {periodMode === 'YTD'
+                ? 'YTD Actual vs. Budget (Annual Cap for Lumpy Categories)'
+                : 'Actual vs. Budget by Category'}
+            </h2>
           </div>
           {categoryFilter !== 'ALL' && (
             <button
@@ -922,6 +1010,10 @@ export function ExpensesTab({ privacyMode }: Props) {
         <div className="space-y-2.5">
           {analytics.categoryRows.map((row) => {
             const isOver = row.actual > row.budget + 0.01;
+            const isOverAnnual = row.isAnnual && row.ytdActual > row.annualCap + 0.01;
+            // In Month mode, lumpy Annual categories over the ÷12 slice show amber (seasonal) unless YTD exceeds full Annual Cap
+            const isSeasonalAmber =
+              periodMode === 'MONTH' && row.isAnnual && isOver && !isOverAnnual;
             const filterKey =
               row.category === 'Uncategorized' ? UNCATEGORIZED_OPTION : row.category;
             const isSelected = categoryFilter === filterKey;
@@ -941,19 +1033,31 @@ export function ExpensesTab({ privacyMode }: Props) {
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                    {row.category}
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {row.category}
+                    </span>
+                    {row.isAnnual && (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-900 shrink-0">
+                        Annual
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-3 font-mono tabular-nums shrink-0">
                     <span className="text-slate-600 dark:text-slate-300">
                       <strong className={`text-slate-900 dark:text-white ${moneyCls}`}>
                         {fmtEur(row.actual)}
                       </strong>{' '}
                       / <span className={moneyCls}>{fmtEur(row.budget)}</span>
+                      {periodMode === 'YTD' && row.isAnnual ? (
+                        <span className="text-[10px] text-slate-400"> yr</span>
+                      ) : null}
                     </span>
                     <span
                       className={`w-20 text-right font-semibold ${
-                        isOver
+                        isSeasonalAmber
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : isOver
                           ? 'text-rose-600 dark:text-rose-400'
                           : 'text-emerald-600 dark:text-emerald-400'
                       } ${moneyCls}`}
@@ -963,6 +1067,23 @@ export function ExpensesTab({ privacyMode }: Props) {
                   </div>
                 </div>
 
+                {row.isAnnual && periodMode === 'MONTH' && (
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span>
+                      YTD:{' '}
+                      <strong className={`font-mono text-slate-700 dark:text-slate-200 ${moneyCls}`}>
+                        {fmtEur(row.ytdActual)}
+                      </strong>{' '}
+                      / <span className={`font-mono ${moneyCls}`}>{fmtEur(row.annualCap)}</span> yr
+                    </span>
+                    {row.category.includes('Salesianos') && (
+                      <span className="text-[10px] text-slate-400">
+                        10-mo billing (Sep–Jun)
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {/* Side-by-side / dual comparison horizontal bars */}
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
@@ -970,14 +1091,20 @@ export function ExpensesTab({ privacyMode }: Props) {
                     <div className="flex-1 h-2 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all duration-200 ${
-                          isOver ? 'bg-rose-500' : 'bg-emerald-500'
+                          isSeasonalAmber
+                            ? 'bg-amber-500'
+                            : isOver
+                            ? 'bg-rose-500'
+                            : 'bg-emerald-500'
                         }`}
                         style={{ width: `${Math.min(100, actualW)}%` }}
                       />
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="w-11 text-[10px] text-slate-400 uppercase">Budget</span>
+                    <span className="w-11 text-[10px] text-slate-400 uppercase">
+                      {periodMode === 'YTD' && row.isAnnual ? 'Annual' : 'Budget'}
+                    </span>
                     <div className="flex-1 h-1.5 rounded-full bg-slate-200/60 dark:bg-slate-800/60 overflow-hidden">
                       <div
                         className="h-full rounded-full bg-slate-400 dark:bg-slate-500"
