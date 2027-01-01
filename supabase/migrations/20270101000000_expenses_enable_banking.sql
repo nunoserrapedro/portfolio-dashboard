@@ -184,27 +184,27 @@ begin
     raise exception 'Authentication required';
   end if;
 
-  -- Exact 2027 monthly FIRE categories (Total = €9,633.00/mo)
+  -- Exact 2027 monthly FIRE categories (Total = €8,498.00/mo)
   insert into public.fire_budgets (user_id, category, monthly_budget_eur, sort_order)
   values
     (v_uid, 'Mortgages (T2 Lisboa + Moradia)', 2313.00, 1),
     (v_uid, 'Private school ×3 (Salesianos)', 1512.54, 2),
     (v_uid, 'Groceries', 1000.00, 3),
     (v_uid, 'Dining & Food Delivery', 500.00, 4),
-    (v_uid, 'Travel', 600.00, 5),
+    (v_uid, 'Travel', 450.00, 5),
     (v_uid, 'Personal Insurance (Home, Health, Life, Audi)', 408.57, 6),
-    (v_uid, 'Shopping', 400.00, 7),
-    (v_uid, 'IMI / Property Taxes', 300.00, 8),
-    (v_uid, 'School Extras', 300.00, 9),
+    (v_uid, 'Shopping', 300.00, 7),
+    (v_uid, 'IMI / Property Taxes', 250.00, 8),
+    (v_uid, 'School Extras', 50.00, 9),
     (v_uid, 'Medical & Dental', 250.00, 10),
     (v_uid, 'Gardener', 250.00, 11),
     (v_uid, 'Sports & Activities', 212.67, 12),
     (v_uid, 'Maintenance Reserve', 166.67, 13),
     (v_uid, 'Car Running Costs (Audi maint/tires/IUC/tolls)', 150.00, 14),
-    (v_uid, 'Pets (2 dogs)', 150.00, 15),
+    (v_uid, 'Pets (2 dogs)', 120.00, 15),
     (v_uid, 'Condominium (T1 + T2)', 149.55, 16),
-    (v_uid, 'Internet & Phone', 120.00, 17),
-    (v_uid, 'Entertainment & Leisure', 100.00, 18),
+    (v_uid, 'Internet & Phone', 85.00, 17),
+    (v_uid, 'Entertainment & Leisure', 80.00, 18),
     (v_uid, 'Utilities (water/waste/grid w/ solar+bat)', 100.00, 19),
     (v_uid, 'Fuel (Audi Q5 + EV charging)', 100.00, 20),
     (v_uid, 'Subscriptions', 50.00, 21),
