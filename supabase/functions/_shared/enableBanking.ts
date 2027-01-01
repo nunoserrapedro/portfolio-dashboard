@@ -239,6 +239,7 @@ export function matchCategoryRule(
 interface EnableBankingTransaction {
   entry_reference?: string;
   transaction_id?: string;
+  transaction_date?: string;
   booking_date?: string;
   value_date?: string;
   credit_debit_indicator?: 'DBIT' | 'CRDT' | string;
@@ -315,8 +316,11 @@ export async function syncConnectionTransactions(
       if (txList.length > 0) {
         const rows = [];
         for (const tx of txList) {
-          const bookingDate = tx.booking_date || tx.value_date;
-          if (!bookingDate) continue;
+          const rawTxDate = tx.transaction_date?.slice(0, 10);
+          const rawValDate = tx.value_date?.slice(0, 10);
+          const rawBookDate = tx.booking_date?.slice(0, 10);
+          const expenseDate = rawTxDate || rawValDate || rawBookDate;
+          if (!expenseDate) continue;
 
           const rawAmount = Number(tx.transaction_amount?.amount ?? 0);
           if (!Number.isFinite(rawAmount)) continue;
@@ -347,7 +351,7 @@ export async function syncConnectionTransactions(
             tx.entry_reference ||
             tx.transaction_id ||
             `eb_${await sha256Hex(
-              `${uid}|${bookingDate}|${signedAmount}|${currency}|${merchantName}|${description}`
+              `${uid}|${expenseDate}|${signedAmount}|${currency}|${merchantName}|${description}`
             )}`;
 
           const matched = matchCategoryRule(merchantName, description, rules);
@@ -356,8 +360,8 @@ export async function syncConnectionTransactions(
             user_id: connection.user_id,
             account_uid: uid,
             external_tx_id: externalId,
-            booking_date: bookingDate,
-            value_date: tx.value_date || bookingDate,
+            booking_date: expenseDate,
+            value_date: rawValDate || expenseDate,
             amount_eur: Number(signedAmount.toFixed(2)),
             currency,
             merchant_name: merchantName || description.slice(0, 60) || 'Unknown Merchant',
