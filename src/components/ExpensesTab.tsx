@@ -39,6 +39,7 @@ interface Props {
 
 const EXCLUDED_OPTION = '__EXCLUDE__';
 const UNCATEGORIZED_OPTION = '__UNCATEGORIZED__';
+const INCOME_CATEGORIES = ['Income — Rental', 'Income — Other'] as const;
 
 const BANK_PRESETS = [
   { name: 'Novobanco', country: 'PT', subtitle: 'Portugal · Personal Banking (PSD2)' },
@@ -87,6 +88,7 @@ export function ExpensesTab({ privacyMode }: Props) {
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
   // Filters
+  const [flowFilter, setFlowFilter] = useState<'ALL' | 'EXPENSES' | 'INCOME'>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showExcluded, setShowExcluded] = useState<boolean>(false);
@@ -270,7 +272,9 @@ export function ExpensesTab({ privacyMode }: Props) {
   const handleStartEditRow = (tx: ExpenseTransaction) => {
     setEditingTxId(tx.id);
     setDraftCategory(
-      tx.is_excluded ? EXCLUDED_OPTION : tx.category || UNCATEGORIZED_OPTION
+      tx.is_excluded
+        ? EXCLUDED_OPTION
+        : tx.category || (tx.amount_eur > 0 ? INCOME_CATEGORIES[0] : UNCATEGORIZED_OPTION)
     );
     setApplyRuleForMerchant(false);
   };
@@ -305,10 +309,13 @@ export function ExpensesTab({ privacyMode }: Props) {
     }
   };
 
-  // Aggregated metrics (outflows only for spend, excluding transfers)
+  // Aggregated metrics (outflows only for spend, inflows tracked separately, transfers excluded)
   const analytics = useMemo(() => {
     const activeTxs = transactions.filter((t) => !t.is_excluded);
     const spendTxs = activeTxs.filter((t) => t.amount_eur < 0);
+    const totalInflows = activeTxs
+      .filter((t) => t.amount_eur > 0)
+      .reduce((sum, t) => sum + t.amount_eur, 0);
 
     const spendByCategory = new Map<string, number>();
     let uncategorizedCount = 0;
@@ -366,6 +373,7 @@ export function ExpensesTab({ privacyMode }: Props) {
 
     return {
       totalActualSpend,
+      totalInflows,
       totalBudget,
       varianceEur,
       variancePct,
@@ -380,8 +388,10 @@ export function ExpensesTab({ privacyMode }: Props) {
     const q = searchQuery.trim().toLowerCase();
     return transactions.filter((tx) => {
       if (!showExcluded && tx.is_excluded) return false;
+      if (flowFilter === 'EXPENSES' && tx.amount_eur >= 0) return false;
+      if (flowFilter === 'INCOME' && tx.amount_eur <= 0) return false;
       if (categoryFilter === UNCATEGORIZED_OPTION) {
-        if (tx.category || tx.is_excluded) return false;
+        if (tx.amount_eur >= 0 || tx.category || tx.is_excluded) return false;
       } else if (categoryFilter !== 'ALL') {
         if (tx.category !== categoryFilter) return false;
       }
@@ -391,7 +401,7 @@ export function ExpensesTab({ privacyMode }: Props) {
       }
       return true;
     });
-  }, [transactions, showExcluded, categoryFilter, searchQuery]);
+  }, [transactions, showExcluded, flowFilter, categoryFilter, searchQuery]);
 
   // 1. Unconfigured Supabase notice (never crashes the rest of the dashboard)
   if (!isSupabaseConfigured()) {
@@ -679,10 +689,24 @@ export function ExpensesTab({ privacyMode }: Props) {
           <div className={`text-2xl font-semibold tracking-tight tabular-nums ${moneyCls}`}>
             {fmtEur(analytics.totalActualSpend)}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {analytics.totalBudget > 0
-              ? `${((analytics.totalActualSpend / analytics.totalBudget) * 100).toFixed(1)}% of monthly budget`
-              : 'No budget rows'}
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            <span>
+              {analytics.totalBudget > 0
+                ? `${((analytics.totalActualSpend / analytics.totalBudget) * 100).toFixed(1)}% of monthly budget`
+                : 'No budget rows'}
+            </span>
+            {analytics.totalInflows > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setFlowFilter((prev) => (prev === 'INCOME' ? 'ALL' : 'INCOME'))
+                }
+                className={`px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900 shrink-0 ${moneyCls}`}
+                title="Click to filter income inflows"
+              >
+                +{fmtEur(analytics.totalInflows)} in
+              </button>
+            )}
           </div>
         </article>
 
@@ -870,6 +894,29 @@ export function ExpensesTab({ privacyMode }: Props) {
           </div>
 
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full md:w-auto">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5 text-[11px] font-medium self-start sm:self-auto">
+              {(
+                [
+                  ['ALL', 'All'],
+                  ['EXPENSES', 'Expenses'],
+                  ['INCOME', 'Income'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFlowFilter(key)}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    flowFilter === key
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
             <div className="relative w-full sm:w-44">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -892,11 +939,20 @@ export function ExpensesTab({ privacyMode }: Props) {
                 >
                   <option value="ALL">All Categories</option>
                   <option value={UNCATEGORIZED_OPTION}>Uncategorized Only</option>
-                  {budgets.map((b) => (
-                    <option key={b.category} value={b.category}>
-                      {b.category}
-                    </option>
-                  ))}
+                  <optgroup label="Income">
+                    {INCOME_CATEGORIES.map((inc) => (
+                      <option key={inc} value={inc}>
+                        {inc}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Expenses">
+                    {budgets.map((b) => (
+                      <option key={b.category} value={b.category}>
+                        {b.category}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
 
@@ -942,6 +998,7 @@ export function ExpensesTab({ privacyMode }: Props) {
               {filteredTransactions.map((tx) => {
                 const isEditing = editingTxId === tx.id;
                 const isOutflow = tx.amount_eur < 0;
+                const isIncome = !isOutflow && !tx.is_excluded;
                 return (
                   <div
                     key={tx.id}
@@ -979,11 +1036,20 @@ export function ExpensesTab({ privacyMode }: Props) {
                           className="w-full rounded-lg border border-indigo-400 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs"
                         >
                           <option value={UNCATEGORIZED_OPTION}>Uncategorized</option>
-                          {budgets.map((b) => (
-                            <option key={b.category} value={b.category}>
-                              {b.category}
-                            </option>
-                          ))}
+                          <optgroup label="Income">
+                            {INCOME_CATEGORIES.map((inc) => (
+                              <option key={inc} value={inc}>
+                                {inc}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Expenses">
+                            {budgets.map((b) => (
+                              <option key={b.category} value={b.category}>
+                                {b.category}
+                              </option>
+                            ))}
+                          </optgroup>
                           <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
                         </select>
 
@@ -1029,6 +1095,8 @@ export function ExpensesTab({ privacyMode }: Props) {
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors max-w-[70%] truncate ${
                             tx.is_excluded
                               ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
+                              : isIncome
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300'
                               : tx.category
                               ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-900 text-indigo-700 dark:text-indigo-300'
                               : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300'
@@ -1037,6 +1105,8 @@ export function ExpensesTab({ privacyMode }: Props) {
                           <span className="truncate">
                             {tx.is_excluded
                               ? `Excluded · ${tx.exclusion_reason || 'Transfer'}`
+                              : isIncome
+                              ? tx.category || 'Income'
                               : tx.category || 'Uncategorized · Assign'}
                           </span>
                         </button>
@@ -1062,6 +1132,7 @@ export function ExpensesTab({ privacyMode }: Props) {
                   {filteredTransactions.map((tx) => {
                     const isEditing = editingTxId === tx.id;
                     const isOutflow = tx.amount_eur < 0;
+                    const isIncome = !isOutflow && !tx.is_excluded;
                     return (
                       <tr
                         key={tx.id}
@@ -1089,11 +1160,20 @@ export function ExpensesTab({ privacyMode }: Props) {
                                 className="w-full rounded-md border border-indigo-400 bg-white dark:bg-slate-950 px-2 py-1 text-xs"
                               >
                                 <option value={UNCATEGORIZED_OPTION}>Uncategorized</option>
-                                {budgets.map((b) => (
-                                  <option key={b.category} value={b.category}>
-                                    {b.category}
-                                  </option>
-                                ))}
+                                <optgroup label="Income">
+                                  {INCOME_CATEGORIES.map((inc) => (
+                                    <option key={inc} value={inc}>
+                                      {inc}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label="Expenses">
+                                  {budgets.map((b) => (
+                                    <option key={b.category} value={b.category}>
+                                      {b.category}
+                                    </option>
+                                  ))}
+                                </optgroup>
                                 <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
                               </select>
 
@@ -1135,6 +1215,8 @@ export function ExpensesTab({ privacyMode }: Props) {
                               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
                                 tx.is_excluded
                                   ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
+                                  : isIncome
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400'
                                   : tx.category
                                   ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-900 text-indigo-700 dark:text-indigo-300 hover:border-indigo-400'
                                   : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300 hover:border-amber-400'
@@ -1142,6 +1224,8 @@ export function ExpensesTab({ privacyMode }: Props) {
                             >
                               {tx.is_excluded
                                 ? `Excluded · ${tx.exclusion_reason || 'Transfer'}`
+                                : isIncome
+                                ? tx.category || 'Income'
                                 : tx.category || 'Uncategorized · Assign'}
                             </button>
                           )}
