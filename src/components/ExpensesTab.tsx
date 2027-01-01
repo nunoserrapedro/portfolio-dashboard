@@ -106,6 +106,7 @@ export function ExpensesTab({ privacyMode }: Props) {
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
   // Filters
+  const [cadenceFilter, setCadenceFilter] = useState<'ALL' | 'ANNUAL' | 'MONTHLY'>('ALL');
   const [flowFilter, setFlowFilter] = useState<'ALL' | 'EXPENSES' | 'INCOME'>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -996,29 +997,63 @@ export function ExpensesTab({ privacyMode }: Props) {
                 : 'Actual vs. Budget by Category'}
             </h2>
           </div>
-          {categoryFilter !== 'ALL' && (
-            <button
-              type="button"
-              onClick={() => setCategoryFilter('ALL')}
-              className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
-            >
-              Clear category filter
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5 text-[11px] font-medium">
+              {(
+                [
+                  ['ALL', 'All'],
+                  ['ANNUAL', 'Annual'],
+                  ['MONTHLY', 'Monthly'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setCadenceFilter(key)}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    cadenceFilter === key
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {categoryFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('ALL')}
+                className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                Clear filter
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="space-y-2.5">
-          {analytics.categoryRows.map((row) => {
-            const isOver = row.actual > row.budget + 0.01;
-            const isOverAnnual = row.isAnnual && row.ytdActual > row.annualCap + 0.01;
-            // In Month mode, lumpy Annual categories over the ÷12 slice show amber (seasonal) unless YTD exceeds full Annual Cap
-            const isSeasonalAmber =
-              periodMode === 'MONTH' && row.isAnnual && isOver && !isOverAnnual;
-            const filterKey =
-              row.category === 'Uncategorized' ? UNCATEGORIZED_OPTION : row.category;
-            const isSelected = categoryFilter === filterKey;
-            const budgetW = (row.budget / analytics.maxBarValue) * 100;
-            const actualW = (row.actual / analytics.maxBarValue) * 100;
+          {(() => {
+            const visibleRows = analytics.categoryRows.filter((row) => {
+              if (cadenceFilter === 'ANNUAL') return row.isAnnual;
+              if (cadenceFilter === 'MONTHLY') return !row.isAnnual;
+              return true;
+            });
+            const visibleMax = Math.max(
+              1,
+              ...visibleRows.map((r) => Math.max(r.budget, r.actual))
+            );
+            return visibleRows.map((row) => {
+              const isOver = row.actual > row.budget + 0.01;
+              const isOverAnnual = row.isAnnual && row.ytdActual > row.annualCap + 0.01;
+              // In Month mode, lumpy Annual categories over the ÷12 slice show amber (seasonal) unless YTD exceeds full Annual Cap
+              const isSeasonalAmber =
+                periodMode === 'MONTH' && row.isAnnual && isOver && !isOverAnnual;
+              const filterKey =
+                row.category === 'Uncategorized' ? UNCATEGORIZED_OPTION : row.category;
+              const isSelected = categoryFilter === filterKey;
+              const budgetW = (row.budget / visibleMax) * 100;
+              const actualW = (row.actual / visibleMax) * 100;
 
             return (
               <div
@@ -1115,7 +1150,8 @@ export function ExpensesTab({ privacyMode }: Props) {
                 </div>
               </div>
             );
-          })}
+          });
+          })()}
         </div>
       </article>
 
