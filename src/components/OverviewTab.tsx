@@ -2,8 +2,9 @@ import { ArrowRight, Sparkles } from 'lucide-react';
 import { PortfolioData } from '../services/portfolioSheets';
 import { ComputedMetrics, fmtCompactEur, fmtEur, fmtEurSigned, fmtUsd } from '../utils/format';
 import { HistoryChart } from './HistoryChart';
+import { FireSchoolPhaseTable } from './FireSchoolPhaseTable';
 
-type AppTab = 'overview' | 'fire' | 'portfolio' | 'analysis';
+type AppTab = 'overview' | 'fire' | 'expenses' | 'portfolio' | 'analysis';
 
 interface Props {
   data: PortfolioData;
@@ -407,6 +408,15 @@ export function OverviewTab({
           </button>
         </article>
       </section>
+
+      {/* Projected FIRE by School Phase */}
+      <FireSchoolPhaseTable
+        computed={computed}
+        drawdownRate={data.fire.drawdownRate}
+        totalRemainingTuitionCashEur={data.fire.totalRemainingTuitionCashEur}
+        impliedPermanentCapitalEur={data.fire.impliedPermanentCapitalEur}
+        privacyMode={privacyMode}
+      />
 
       {/* Wealth History Trend */}
       <HistoryChart

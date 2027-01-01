@@ -13,6 +13,7 @@ import {
   MoreHorizontal,
   LayoutDashboard,
   Flame,
+  Receipt,
   PieChart,
   Sparkles,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ import { ComputedMetrics, fmtUsd } from './utils/format';
 import { GoogleAuthorizeButton } from './components/GoogleAuthorizeButton';
 import { OverviewTab } from './components/OverviewTab';
 import { FireGoalsTab } from './components/FireGoalsTab';
+import { ExpensesTab } from './components/ExpensesTab';
 import { PortfolioTab } from './components/PortfolioTab';
 import { AnalysisTab } from './components/AnalysisTab';
 import { UpdateDrawer } from './components/UpdateDrawer';
@@ -48,7 +50,7 @@ import { ConfirmWriteModal } from './components/ConfirmWriteModal';
 
 const UNI_FUND_DEFAULT_AMOUNT = 90_000;
 
-type AppTab = 'overview' | 'fire' | 'portfolio' | 'analysis';
+type AppTab = 'overview' | 'fire' | 'expenses' | 'portfolio' | 'analysis';
 
 type PendingWriteAction =
   | {
@@ -73,7 +75,15 @@ export default function App() {
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-color-scheme: dark)').matches
   );
-  const [activeTab, setActiveTab] = useState<AppTab>('overview');
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get('bank_callback') === '1' || qs.get('tab') === 'expenses') {
+        return 'expenses';
+      }
+    }
+    return 'overview';
+  });
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -516,6 +526,52 @@ export default function App() {
   );
   const canSignIn = isClientIdConfigured(clientIdInput);
 
+  // Standalone auth-gated Expenses view (handles ?bank_callback=1 or direct Expenses entry without requiring Google Sheets sign-in first)
+  if (!data && activeTab === 'expenses') {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
+          <header className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-200 dark:border-slate-800">
+            <div>
+              <h1 className="text-lg sm:text-xl font-semibold tracking-tight">
+                Expenses (Actual vs. Budget)
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Private PSD2 Open Banking · Protected by Supabase Auth &amp; RLS
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab('overview')}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                ← Portfolio Sheet
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrivacyMode((p) => !p)}
+                className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+                aria-label="Toggle privacy blur"
+              >
+                {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDarkMode((d) => !d)}
+                className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+                aria-label="Toggle theme"
+              >
+                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+            </div>
+          </header>
+          <ExpensesTab privacyMode={privacyMode} />
+        </div>
+      </div>
+    );
+  }
+
   // Unauthenticated Sign-In Screen
   if (!data) {
     return (
@@ -598,6 +654,14 @@ export default function App() {
               label={loading ? 'Connecting...' : 'Sign in with Google'}
               disabled={loading || !canSignIn}
             />
+            <button
+              type="button"
+              onClick={() => setActiveTab('expenses')}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 transition-colors"
+            >
+              <Receipt className="w-3.5 h-3.5 text-indigo-500" />
+              Open Private Expenses (Actual vs. Budget)
+            </button>
             <div className="flex items-center justify-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
               <span>Automatically finds your Portfolio sheet · zero backend storage</span>
@@ -645,11 +709,12 @@ export default function App() {
   if (!computed) return null;
 
   const sheetUrl = `https://docs.google.com/spreadsheets/d/${data.spreadsheetId}/edit`;
-  const navItems: Array<{ id: AppTab; label: string; icon: typeof LayoutDashboard }> = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'fire', label: 'FIRE & Goals', icon: Flame },
-    { id: 'portfolio', label: 'Portfolio', icon: PieChart },
-    { id: 'analysis', label: 'Analysis', icon: Sparkles },
+  const navItems: Array<{ id: AppTab; label: string; shortLabel: string; icon: typeof LayoutDashboard }> = [
+    { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: LayoutDashboard },
+    { id: 'fire', label: 'FIRE & Goals', shortLabel: 'FIRE', icon: Flame },
+    { id: 'expenses', label: 'Expenses', shortLabel: 'Expenses', icon: Receipt },
+    { id: 'portfolio', label: 'Portfolio', shortLabel: 'Portfolio', icon: PieChart },
+    { id: 'analysis', label: 'Analysis', shortLabel: 'Analysis', icon: Sparkles },
   ];
 
   return (
@@ -887,6 +952,10 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'expenses' && (
+          <ExpensesTab privacyMode={privacyMode} />
+        )}
+
         {activeTab === 'portfolio' && (
           <PortfolioTab
             data={data}
@@ -911,9 +980,9 @@ export default function App() {
       {/* Sticky Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-2 py-1.5"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-1.5 py-1.5"
       >
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -922,14 +991,14 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg text-[10px] font-medium transition-colors ${
                   active
                     ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/50'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 <Icon className="w-4 h-4" />
-                <span>{item.label}</span>
+                <span>{item.shortLabel}</span>
               </button>
             );
           })}

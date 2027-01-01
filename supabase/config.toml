@@ -1,0 +1,11 @@
+# Supabase Edge Functions configuration
+# Auth is verified explicitly inside each function (supporting both user JWT and cron secret).
+
+[functions.eb-auth-start]
+verify_jwt = false
+
+[functions.eb-auth-callback]
+verify_jwt = false
+
+[functions.eb-sync-transactions]
+verify_jwt = false

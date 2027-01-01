@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Flame, SlidersHorizontal, GraduationCap } from 'lucide-react';
+import { Flame, SlidersHorizontal } from 'lucide-react';
 import { PortfolioData } from '../services/portfolioSheets';
 import { ComputedMetrics, fmtCompactEur, fmtEur, fmtEurSigned, fmtUsd } from '../utils/format';
+import { FireSchoolPhaseTable } from './FireSchoolPhaseTable';
 
 interface Props {
   data: PortfolioData;
@@ -254,131 +255,14 @@ export function FireGoalsTab({
         </div>
       </section>
 
-      {/* Projected FIRE by School Phase (NEW from revamped spreadsheet!) */}
-      {computed.firePhases.length > 0 && (
-        <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-1.5">
-                <GraduationCap className="w-3.5 h-3.5" />
-                FIRE Timeline · School Step-Down
-              </div>
-              <h2 className="text-base font-semibold mt-0.5">
-                Projected Monthly Cashflow by School Phase
-              </h2>
-            </div>
-            {data.fire.totalRemainingTuitionCashEur > 0 && (
-              <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 tabular-nums">
-                Total remaining tuition:{' '}
-                <strong className={moneyCls}>
-                  {fmtEur(data.fire.totalRemainingTuitionCashEur)}
-                </strong>
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-            {computed.firePhases.map((phase, idx) => {
-              const effectiveGap = includeDrawdown
-                ? phase.withLiquidDrawdownEur
-                : phase.rentOnlyGapEur;
-              const isSurplus = effectiveGap >= 0;
-              const isSteady = idx === computed.firePhases.length - 1;
-              return (
-                <div
-                  key={phase.label}
-                  className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${
-                    isSurplus
-                      ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/60'
-                      : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Phase {idx + 1}
-                        {isSteady ? ' · Steady State' : ''}
-                      </span>
-                      {phase.monthsInPhase > 0 && (
-                        <span className="text-[11px] text-slate-400 tabular-nums">
-                          {phase.monthsInPhase} mo
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
-                      {phase.label}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 text-xs tabular-nums">
-                    <div className="flex justify-between">
-                      <span className="text-slate-500 dark:text-slate-400">Expenses</span>
-                      <span className={`font-mono font-medium ${moneyCls}`}>
-                        {fmtEur(phase.expensesMonthlyEur)}/mo
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500 dark:text-slate-400">Rent-only</span>
-                      <span
-                        className={`font-mono ${
-                          phase.rentOnlyGapEur >= 0
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-slate-600 dark:text-slate-300'
-                        } ${moneyCls}`}
-                      >
-                        {fmtEurSigned(phase.rentOnlyGapEur)}/mo
-                      </span>
-                    </div>
-                    <div className="flex justify-between pt-1.5 border-t border-slate-200/80 dark:border-slate-800 font-semibold">
-                      <span>With {(data.fire.drawdownRate * 100).toFixed(0)}% liquid</span>
-                      <span
-                        className={`font-mono ${
-                          phase.withLiquidDrawdownEur >= 0
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-amber-600 dark:text-amber-400'
-                        } ${moneyCls}`}
-                      >
-                        {fmtEurSigned(phase.withLiquidDrawdownEur)}/mo
-                      </span>
-                    </div>
-                    {phase.remainingTuitionCashEur > 0 && (
-                      <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>Tuition cash</span>
-                        <span className={`font-mono ${moneyCls}`}>
-                          {fmtEur(phase.remainingTuitionCashEur)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {data.fire.impliedPermanentCapitalEur > 0 && (
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-              <span>
-                Treating tuition as permanent @ {(data.fire.drawdownRate * 100).toFixed(0)}% SWR
-                implies{' '}
-                <strong className={moneyCls}>
-                  {fmtCompactEur(data.fire.impliedPermanentCapitalEur)}
-                </strong>{' '}
-                vs. actual remaining cash{' '}
-                <strong className={moneyCls}>
-                  {fmtCompactEur(data.fire.totalRemainingTuitionCashEur)}
-                </strong>
-                .
-              </span>
-              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                Capital saved:{' '}
-                <span className={moneyCls}>
-                  {fmtCompactEur(data.fire.tuitionOverstatementEur)}
-                </span>
-              </span>
-            </div>
-          )}
-        </article>
-      )}
+      {/* Projected FIRE by School Phase */}
+      <FireSchoolPhaseTable
+        computed={computed}
+        drawdownRate={data.fire.drawdownRate}
+        totalRemainingTuitionCashEur={data.fire.totalRemainingTuitionCashEur}
+        impliedPermanentCapitalEur={data.fire.impliedPermanentCapitalEur}
+        privacyMode={privacyMode}
+      />
 
       {/* Monthly FIRE Cashflow Breakdown */}
       {data.fire.totalMonthlyExpenses > 0 && (

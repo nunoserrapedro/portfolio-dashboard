@@ -29,6 +29,9 @@ jobs:
       - name: Build
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_OWNER_UID: ${{ vars.VITE_SUPABASE_OWNER_UID }}
         run: npm run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
