@@ -134,27 +134,42 @@ Deno.serve(async (req) => {
     ].join('\n');
 
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
-    const geminiRes = await fetch(geminiUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
+    const payload = JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
       },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
-      }),
     });
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
+    let geminiRes: Response | null = null;
+    let lastErrText = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await fetch(geminiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: payload,
+      });
+      if (res.ok) {
+        geminiRes = res;
+        break;
+      }
+      lastErrText = await res.text();
+      if ((res.status === 503 || res.status === 429) && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+        continue;
+      }
       throw new HttpError(
         502,
-        `Gemini API error (${geminiRes.status}): ${errText.slice(0, 300)}`
+        `Gemini API error (${res.status}): ${lastErrText.slice(0, 300)}`
       );
+    }
+
+    if (!geminiRes) {
+      throw new HttpError(502, `Gemini API error: ${lastErrText.slice(0, 300)}`);
     }
 
     const geminiData = await geminiRes.json();
