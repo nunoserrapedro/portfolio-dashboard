@@ -41,8 +41,9 @@ const EXCLUDED_OPTION = '__EXCLUDE__';
 const UNCATEGORIZED_OPTION = '__UNCATEGORIZED__';
 
 const BANK_PRESETS = [
-  { name: 'Novo Banco', country: 'PT', subtitle: 'Portugal · Personal Banking (PSD2)' },
-  { name: 'Revolut', country: 'LT', subtitle: 'Revolut Bank UAB · Personal (PSD2)' },
+  { name: 'Novobanco', country: 'PT', subtitle: 'Portugal · Personal Banking (PSD2)' },
+  { name: 'Revolut', country: 'PT', subtitle: 'Revolut Bank UAB · Portugal (PSD2)' },
+  { name: 'Revolut', country: 'LT', subtitle: 'Revolut Bank UAB · Lithuania (PSD2)' },
 ];
 
 function currentMonthYm(): string {
@@ -101,6 +102,7 @@ export function ExpensesTab({ privacyMode }: Props) {
   const [customBankName, setCustomBankName] = useState<string>('');
   const [customBankCountry, setCustomBankCountry] = useState<string>('PT');
   const [startingBankAuth, setStartingBankAuth] = useState<boolean>(false);
+  const [bankModalError, setBankModalError] = useState<string | null>(null);
 
   // Track Supabase session
   useEffect(() => {
@@ -252,12 +254,15 @@ export function ExpensesTab({ privacyMode }: Props) {
   const handleConnectBank = async (aspspName: string, aspspCountry: string) => {
     if (!aspspName.trim() || aspspCountry.trim().length !== 2) return;
     setStartingBankAuth(true);
+    setBankModalError(null);
     setBannerError(null);
     try {
       const { url } = await startBankAuth(aspspName.trim(), aspspCountry.trim().toUpperCase());
       window.location.href = url;
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Could not initiate bank sign-in.');
+      const msg = err instanceof Error ? err.message : 'Could not initiate bank sign-in.';
+      setBankModalError(msg);
+      setBannerError(msg);
       setStartingBankAuth(false);
     }
   };
@@ -1064,7 +1069,10 @@ export function ExpensesTab({ privacyMode }: Props) {
               </div>
               <button
                 type="button"
-                onClick={() => setBankModalOpen(false)}
+                onClick={() => {
+                  setBankModalOpen(false);
+                  setBankModalError(null);
+                }}
                 className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
                 aria-label="Close modal"
               >
@@ -1073,6 +1081,14 @@ export function ExpensesTab({ privacyMode }: Props) {
             </div>
 
             <div className="p-5 space-y-4">
+              {bankModalError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300 break-words"
+                >
+                  {bankModalError}
+                </div>
+              )}
               {connections.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">

@@ -118,6 +118,31 @@ export async function fetchExpensesMonthData(monthYm: string): Promise<ExpensesM
   };
 }
 
+async function extractFunctionError(error: unknown, fallback: string): Promise<string> {
+  if (error && typeof error === 'object') {
+    const ctx = (error as { context?: Response }).context;
+    if (ctx && typeof ctx.text === 'function') {
+      try {
+        const raw = await ctx.text();
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed?.error) return String(parsed.error);
+            if (parsed?.message) return String(parsed.message);
+          } catch {
+            return raw;
+          }
+        }
+      } catch {
+        // ignore body read errors
+      }
+    }
+    const msg = (error as { message?: string }).message;
+    if (msg) return msg;
+  }
+  return fallback;
+}
+
 export async function startBankAuth(
   aspspName: string,
   aspspCountry: string
@@ -128,7 +153,9 @@ export async function startBankAuth(
   const { data, error } = await supabase.functions.invoke('eb-auth-start', {
     body: { aspsp_name: aspspName, aspsp_country: aspspCountry },
   });
-  if (error) throw new Error(error.message || 'Failed to start bank authorization.');
+  if (error) {
+    throw new Error(await extractFunctionError(error, 'Failed to start bank authorization.'));
+  }
   if (!data?.url) throw new Error(data?.error || 'Bank authorization URL missing.');
   return { url: data.url, state: data.state };
 }
@@ -143,7 +170,9 @@ export async function completeBankAuth(
   const { data, error } = await supabase.functions.invoke('eb-auth-callback', {
     body: { code, state },
   });
-  if (error) throw new Error(error.message || 'Failed to complete bank callback.');
+  if (error) {
+    throw new Error(await extractFunctionError(error, 'Failed to complete bank callback.'));
+  }
   if (data?.error) throw new Error(data.error);
   return { synced_count: Number(data?.synced_count || 0), connection: data.connection };
 }
@@ -160,7 +189,9 @@ export async function syncBankTransactions(days = 14): Promise<{
   const { data, error } = await supabase.functions.invoke('eb-sync-transactions', {
     body: { days },
   });
-  if (error) throw new Error(error.message || 'Failed to sync bank transactions.');
+  if (error) {
+    throw new Error(await extractFunctionError(error, 'Failed to sync bank transactions.'));
+  }
   if (data?.error) throw new Error(data.error);
   return {
     synced_connections: Number(data?.synced_connections || 0),
