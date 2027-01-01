@@ -113,8 +113,9 @@ Deno.serve(async (req) => {
       '- Cafes, bakeries, pastelarias, coffee roasters → Coffee & Pastries.',
       '- Restaurants, fast food, Uber Eats, Glovo, Bolt Food → Dining & Food Delivery.',
       '- Supermarkets, fruit shops, butcher, fishmonger → Groceries.',
-      '- Fuel stations (Galp, Petrogal, Repsol, BP, Prio) and EV chargers → Fuel.',
-      '- Tolls (Via Verde, Brisa), parking (EMEL, Telpark), car service → Car Running Costs.',
+      '- Fuel stations (Galp, Petrogal, Repsol, BP, Prio, Cepsa, Moeve) and EV chargers → "Fuel (Audi Q5 + EV charging)".',
+      '- Tolls (Via Verde, Brisa), parking (EMEL, Telpark), car service → "Car Running Costs (Audi maint/tires/IUC/tolls)".',
+      '- IMPORTANT: `category` MUST be copied verbatim from ALLOWED EXPENSE CATEGORIES above (including any parentheses).',
       '- If truly ambiguous (e.g. a generic person-to-person MBWay transfer with no hint), set confidence to "low" and pick the most plausible category or null.',
       '',
       'Return a JSON object with shape:',
@@ -169,6 +170,27 @@ Deno.serve(async (req) => {
       throw new HttpError(502, 'Gemini returned invalid JSON.');
     }
 
+    const allValidList = [...expenseCategories, ...incomeCategories];
+    const resolveCategory = (raw: string | null): string | null => {
+      if (!raw) return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (validCategories.has(trimmed)) return trimmed;
+      const lower = trimmed.toLowerCase();
+      // Case-insensitive exact match
+      const exact = allValidList.find((c) => c.toLowerCase() === lower);
+      if (exact) return exact;
+      // Prefix match (e.g. "Fuel" -> "Fuel (Audi Q5 + EV charging)")
+      const prefix = allValidList.find((c) => c.toLowerCase().startsWith(lower));
+      if (prefix) return prefix;
+      // Base name before parentheses match
+      const base = allValidList.find((c) => {
+        const baseName = c.split('(')[0].trim().toLowerCase();
+        return baseName === lower || lower.startsWith(baseName);
+      });
+      return base || null;
+    };
+
     const candidateById = new Map(candidates.map((c) => [c.id, c]));
     const cleanSuggestions: AiSuggestion[] = [];
 
@@ -180,7 +202,7 @@ Deno.serve(async (req) => {
 
       const markExcluded = Boolean(row.mark_excluded);
       const rawCat = typeof row.category === 'string' ? row.category.trim() : null;
-      const validCat = !markExcluded && rawCat && validCategories.has(rawCat) ? rawCat : null;
+      const validCat = !markExcluded ? resolveCategory(rawCat) : null;
 
       const confRaw = String(row.confidence || 'low').toLowerCase();
       const confidence: 'high' | 'medium' | 'low' =
