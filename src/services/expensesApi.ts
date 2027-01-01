@@ -264,3 +264,100 @@ export async function updateTransactionCategory(params: {
 
   return { updatedCount };
 }
+
+export interface AiCategorySuggestion {
+  tx_id: string;
+  category: string | null;
+  mark_excluded: boolean;
+  exclusion_reason: string | null;
+  confidence: 'high' | 'medium' | 'low';
+  reason: string;
+  suggested_pattern: string;
+}
+
+export async function requestAiCategorization(monthYm: string): Promise<{
+  suggestions: AiCategorySuggestion[];
+  analyzed_count: number;
+}> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  const { data, error } = await supabase.functions.invoke('eb-ai-categorize', {
+    body: { month_ym: monthYm },
+  });
+  if (error) {
+    throw new Error(await extractFunctionError(error, 'AI categorization failed.'));
+  }
+  if (data?.error) throw new Error(data.error);
+  return {
+    suggestions: (data?.suggestions || []) as AiCategorySuggestion[],
+    analyzed_count: Number(data?.analyzed_count || 0),
+  };
+}
+
+export async function applyAiSuggestions(params: {
+  userId: string;
+  items: Array<{
+    tx_id: string;
+    category: string | null;
+    mark_excluded: boolean;
+    exclusion_reason: string | null;
+    pattern: string;
+  }>;
+  saveRules: boolean;
+}): Promise<{ appliedCount: number; rulesSaved: number }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  let appliedCount = 0;
+  let rulesSaved = 0;
+  const seenPatterns = new Set<string>();
+
+  for (const item of params.items) {
+    const resolvedCategory = item.mark_excluded ? null : item.category || null;
+    const resolvedReason = item.mark_excluded
+      ? item.exclusion_reason || 'Excluded Transfer'
+      : null;
+
+    if (!item.mark_excluded && !resolvedCategory) continue;
+
+    const { error: txErr } = await supabase
+      .from('transactions')
+      .update({
+        category: resolvedCategory,
+        is_excluded: item.mark_excluded,
+        exclusion_reason: resolvedReason,
+      })
+      .eq('id', item.tx_id);
+
+    if (txErr) {
+      throw new Error(`Failed updating transaction: ${txErr.message}`);
+    }
+    appliedCount++;
+
+    const cleanPattern = item.pattern.trim();
+    if (params.saveRules && cleanPattern.length >= 3) {
+      const key = cleanPattern.toLowerCase();
+      if (!seenPatterns.has(key)) {
+        seenPatterns.add(key);
+        const { error: ruleErr } = await supabase.from('category_rules').upsert(
+          {
+            user_id: params.userId,
+            match_pattern: cleanPattern,
+            target_category: item.mark_excluded
+              ? resolvedReason || 'Excluded Transfer'
+              : resolvedCategory || 'Uncategorized',
+            mark_excluded: item.mark_excluded,
+            priority: item.mark_excluded ? 20 : 45,
+            active: true,
+          },
+          { onConflict: 'user_id,match_pattern' }
+        );
+        if (!ruleErr) rulesSaved++;
+      }
+    }
+  }
+
+  return { appliedCount, rulesSaved };
+}
+
