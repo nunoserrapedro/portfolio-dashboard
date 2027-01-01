@@ -55,6 +55,7 @@ const ANNUAL_CATEGORIES = new Set<string>([
   'Maintenance Reserve',
   'Car Running Costs (Audi maint/tires/IUC/tolls)',
   'Medical & Dental',
+  'Condominium (T1 + T2)',
 ]);
 
 const BANK_PRESETS = [
