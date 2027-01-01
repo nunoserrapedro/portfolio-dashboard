@@ -207,9 +207,8 @@ begin
     (v_uid, 'Entertainment & Leisure', 100.00, 18),
     (v_uid, 'Utilities (water/waste/grid w/ solar+bat)', 100.00, 19),
     (v_uid, 'Fuel (Audi Q5 + EV charging)', 100.00, 20),
-    (v_uid, 'Coffee & Pastries', 80.00, 21),
-    (v_uid, 'Subscriptions', 50.00, 22),
-    (v_uid, 'Other', 0.00, 23)
+    (v_uid, 'Subscriptions', 50.00, 21),
+    (v_uid, 'Other', 0.00, 22)
   on conflict (user_id, category) do nothing;
 
   -- Default internal-transfer exclusion rules (priority 10..20 run before merchant rules)

@@ -67,7 +67,6 @@ const CONTROLLABLE_CATEGORIES = new Set<string>([
   'Shopping',
   'Entertainment & Leisure',
   'Fuel (Audi Q5 + EV charging)',
-  'Coffee & Pastries',
   'Subscriptions',
   'Other',
   'Uncategorized',
