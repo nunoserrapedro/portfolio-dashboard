@@ -189,8 +189,8 @@ begin
   values
     (v_uid, 'Mortgages (T2 Lisboa + Moradia)', 2313.00, 1),
     (v_uid, 'Private school ×3 (Salesianos)', 1512.54, 2),
-    (v_uid, 'Groceries', 1300.00, 3),
-    (v_uid, 'Dining & Food Delivery', 620.00, 4),
+    (v_uid, 'Groceries', 1000.00, 3),
+    (v_uid, 'Dining & Food Delivery', 500.00, 4),
     (v_uid, 'Travel', 600.00, 5),
     (v_uid, 'Personal Insurance (Home, Health, Life, Audi)', 408.57, 6),
     (v_uid, 'Shopping', 400.00, 7),
