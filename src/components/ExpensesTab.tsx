@@ -869,45 +869,48 @@ export function ExpensesTab({ privacyMode }: Props) {
             <h2 className="text-base font-semibold mt-0.5">Transactions</h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full md:w-auto">
+            <div className="relative w-full sm:w-44">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search merchant..."
-                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs w-44 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs w-full focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 
-            <div className="inline-flex items-center gap-1">
-              <Filter className="w-3.5 h-3.5 text-slate-400" />
-              <select
-                aria-label="Filter by category"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs max-w-[180px]"
-              >
-                <option value="ALL">All Categories</option>
-                <option value={UNCATEGORIZED_OPTION}>Uncategorized Only</option>
-                {budgets.map((b) => (
-                  <option key={b.category} value={b.category}>
-                    {b.category}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="inline-flex items-center gap-1 flex-1 sm:flex-initial min-w-0">
+                <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <select
+                  aria-label="Filter by category"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs w-full sm:max-w-[180px]"
+                >
+                  <option value="ALL">All Categories</option>
+                  <option value={UNCATEGORIZED_OPTION}>Uncategorized Only</option>
+                  {budgets.map((b) => (
+                    <option key={b.category} value={b.category}>
+                      {b.category}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showExcluded}
-                onChange={(e) => setShowExcluded(e.target.checked)}
-                className="accent-indigo-600 rounded"
-              />
-              <span>Show Excluded Transfers</span>
-            </label>
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={showExcluded}
+                  onChange={(e) => setShowExcluded(e.target.checked)}
+                  className="accent-indigo-600 rounded"
+                />
+                <span className="hidden sm:inline">Show Excluded Transfers</span>
+                <span className="sm:hidden">Excluded</span>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -933,119 +936,232 @@ export function ExpensesTab({ privacyMode }: Props) {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[11px]">
-                  <th className="py-2 pr-3 font-semibold">Date</th>
-                  <th className="py-2 pr-3 font-semibold">Merchant / Description</th>
-                  <th className="py-2 pr-3 font-semibold">Category</th>
-                  <th className="py-2 text-right font-semibold">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredTransactions.map((tx) => {
-                  const isEditing = editingTxId === tx.id;
-                  const isOutflow = tx.amount_eur < 0;
-                  return (
-                    <tr
-                      key={tx.id}
-                      className={tx.is_excluded ? 'opacity-60 bg-slate-50/50 dark:bg-slate-950/30' : ''}
-                    >
-                      <td className="py-2.5 pr-3 whitespace-nowrap font-mono tabular-nums text-slate-500 dark:text-slate-400 align-top">
-                        {tx.booking_date}
-                      </td>
-                      <td className="py-2.5 pr-3 max-w-xs align-top">
-                        <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+          <>
+            {/* Mobile Stacked Cards (zero horizontal scrolling) */}
+            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800 -mx-1">
+              {filteredTransactions.map((tx) => {
+                const isEditing = editingTxId === tx.id;
+                const isOutflow = tx.amount_eur < 0;
+                return (
+                  <div
+                    key={tx.id}
+                    className={`py-3 px-1 space-y-2 ${
+                      tx.is_excluded ? 'opacity-60' : ''
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 break-words leading-snug">
                           {tx.merchant_name}
                         </div>
                         {tx.description && tx.description !== tx.merchant_name && (
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
                             {tx.description}
                           </div>
                         )}
-                      </td>
-                      <td className="py-2.5 pr-3 align-top">
-                        {isEditing ? (
-                          <div className="space-y-2 min-w-[220px]">
-                            <select
-                              value={draftCategory}
-                              onChange={(e) => setDraftCategory(e.target.value)}
-                              className="w-full rounded-md border border-indigo-400 bg-white dark:bg-slate-950 px-2 py-1 text-xs"
-                            >
-                              <option value={UNCATEGORIZED_OPTION}>Uncategorized</option>
-                              {budgets.map((b) => (
-                                <option key={b.category} value={b.category}>
-                                  {b.category}
-                                </option>
-                              ))}
-                              <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
-                            </select>
-
-                            <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={applyRuleForMerchant}
-                                onChange={(e) => setApplyRuleForMerchant(e.target.checked)}
-                                className="accent-indigo-600 rounded"
-                              />
-                              <span className="truncate">
-                                Always apply rule for &ldquo;{tx.merchant_name}&rdquo;
-                              </span>
-                            </label>
-
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={savingRow}
-                                onClick={() => handleSaveRowCategory(tx)}
-                                className="px-2.5 py-1 rounded-md text-[11px] font-medium text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50"
-                              >
-                                {savingRow ? 'Saving...' : 'Save'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={savingRow}
-                                onClick={() => setEditingTxId(null)}
-                                className="px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleStartEditRow(tx)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
-                              tx.is_excluded
-                                ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
-                                : tx.category
-                                ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-900 text-indigo-700 dark:text-indigo-300 hover:border-indigo-400'
-                                : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300 hover:border-amber-400'
-                            }`}
-                          >
-                            {tx.is_excluded
-                              ? `Excluded · ${tx.exclusion_reason || 'Transfer'}`
-                              : tx.category || 'Uncategorized · Assign'}
-                          </button>
-                        )}
-                      </td>
-                      <td
-                        className={`py-2.5 text-right whitespace-nowrap font-mono font-semibold tabular-nums align-top ${
+                      </div>
+                      <div
+                        className={`text-sm font-mono font-semibold tabular-nums shrink-0 ${
                           isOutflow
                             ? 'text-slate-900 dark:text-slate-100'
                             : 'text-emerald-600 dark:text-emerald-400'
                         } ${moneyCls}`}
                       >
                         {fmtEurSigned(tx.amount_eur)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                    </div>
+
+                    {isEditing ? (
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-indigo-200 dark:border-indigo-900 p-3 space-y-2.5">
+                        <select
+                          value={draftCategory}
+                          onChange={(e) => setDraftCategory(e.target.value)}
+                          className="w-full rounded-lg border border-indigo-400 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs"
+                        >
+                          <option value={UNCATEGORIZED_OPTION}>Uncategorized</option>
+                          {budgets.map((b) => (
+                            <option key={b.category} value={b.category}>
+                              {b.category}
+                            </option>
+                          ))}
+                          <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
+                        </select>
+
+                        <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={applyRuleForMerchant}
+                            onChange={(e) => setApplyRuleForMerchant(e.target.checked)}
+                            className="accent-indigo-600 rounded mt-0.5 shrink-0"
+                          />
+                          <span className="break-words">
+                            Always apply rule for &ldquo;{tx.merchant_name}&rdquo;
+                          </span>
+                        </label>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={savingRow}
+                            onClick={() => handleSaveRowCategory(tx)}
+                            className="flex-1 py-2 rounded-lg text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50"
+                          >
+                            {savingRow ? 'Saving...' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingRow}
+                            onClick={() => setEditingTxId(null)}
+                            className="px-4 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                          {tx.booking_date}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditRow(tx)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors max-w-[70%] truncate ${
+                            tx.is_excluded
+                              ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
+                              : tx.category
+                              ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-900 text-indigo-700 dark:text-indigo-300'
+                              : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {tx.is_excluded
+                              ? `Excluded · ${tx.exclusion_reason || 'Transfer'}`
+                              : tx.category || 'Uncategorized · Assign'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop 4-Column Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[11px]">
+                    <th className="py-2 pr-3 font-semibold">Date</th>
+                    <th className="py-2 pr-3 font-semibold">Merchant / Description</th>
+                    <th className="py-2 pr-3 font-semibold">Category</th>
+                    <th className="py-2 text-right font-semibold">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredTransactions.map((tx) => {
+                    const isEditing = editingTxId === tx.id;
+                    const isOutflow = tx.amount_eur < 0;
+                    return (
+                      <tr
+                        key={tx.id}
+                        className={tx.is_excluded ? 'opacity-60 bg-slate-50/50 dark:bg-slate-950/30' : ''}
+                      >
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-mono tabular-nums text-slate-500 dark:text-slate-400 align-top">
+                          {tx.booking_date}
+                        </td>
+                        <td className="py-2.5 pr-3 max-w-xs align-top">
+                          <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {tx.merchant_name}
+                          </div>
+                          {tx.description && tx.description !== tx.merchant_name && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {tx.description}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 align-top">
+                          {isEditing ? (
+                            <div className="space-y-2 min-w-[220px]">
+                              <select
+                                value={draftCategory}
+                                onChange={(e) => setDraftCategory(e.target.value)}
+                                className="w-full rounded-md border border-indigo-400 bg-white dark:bg-slate-950 px-2 py-1 text-xs"
+                              >
+                                <option value={UNCATEGORIZED_OPTION}>Uncategorized</option>
+                                {budgets.map((b) => (
+                                  <option key={b.category} value={b.category}>
+                                    {b.category}
+                                  </option>
+                                ))}
+                                <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
+                              </select>
+
+                              <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={applyRuleForMerchant}
+                                  onChange={(e) => setApplyRuleForMerchant(e.target.checked)}
+                                  className="accent-indigo-600 rounded"
+                                />
+                                <span className="truncate">
+                                  Always apply rule for &ldquo;{tx.merchant_name}&rdquo;
+                                </span>
+                              </label>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={savingRow}
+                                  onClick={() => handleSaveRowCategory(tx)}
+                                  className="px-2.5 py-1 rounded-md text-[11px] font-medium text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50"
+                                >
+                                  {savingRow ? 'Saving...' : 'Save'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingRow}
+                                  onClick={() => setEditingTxId(null)}
+                                  className="px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditRow(tx)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                                tx.is_excluded
+                                  ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
+                                  : tx.category
+                                  ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-900 text-indigo-700 dark:text-indigo-300 hover:border-indigo-400'
+                                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300 hover:border-amber-400'
+                              }`}
+                            >
+                              {tx.is_excluded
+                                ? `Excluded · ${tx.exclusion_reason || 'Transfer'}`
+                                : tx.category || 'Uncategorized · Assign'}
+                            </button>
+                          )}
+                        </td>
+                        <td
+                          className={`py-2.5 text-right whitespace-nowrap font-mono font-semibold tabular-nums align-top ${
+                            isOutflow
+                              ? 'text-slate-900 dark:text-slate-100'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          } ${moneyCls}`}
+                        >
+                          {fmtEurSigned(tx.amount_eur)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </article>
 
