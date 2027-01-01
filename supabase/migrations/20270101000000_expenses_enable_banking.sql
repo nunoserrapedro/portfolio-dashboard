@@ -94,6 +94,11 @@ alter table public.transactions force row level security;
 alter table public.category_rules force row level security;
 alter table public.fire_budgets force row level security;
 
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete
+  on public.bank_connections, public.transactions, public.category_rules, public.fire_budgets
+  to authenticated, service_role;
+
 -- bank_connections policies
 drop policy if exists "bank_connections_select_own" on public.bank_connections;
 create policy "bank_connections_select_own" on public.bank_connections
@@ -187,8 +192,8 @@ begin
     (v_uid, 'Groceries', 1300.00, 3),
     (v_uid, 'Dining & Food Delivery', 620.00, 4),
     (v_uid, 'Travel', 600.00, 5),
-    (v_uid, 'Shopping', 500.00, 6),
-    (v_uid, 'Personal Insurance (Home, Health, Life, Audi)', 408.57, 7),
+    (v_uid, 'Personal Insurance (Home, Health, Life, Audi)', 408.57, 6),
+    (v_uid, 'Shopping', 400.00, 7),
     (v_uid, 'IMI / Property Taxes', 300.00, 8),
     (v_uid, 'School Extras', 300.00, 9),
     (v_uid, 'Medical & Dental', 250.00, 10),
@@ -199,10 +204,11 @@ begin
     (v_uid, 'Pets (2 dogs)', 150.00, 15),
     (v_uid, 'Condominium (T1 + T2)', 149.55, 16),
     (v_uid, 'Internet & Phone', 120.00, 17),
-    (v_uid, 'Utilities (water/waste/grid w/ solar+bat)', 100.00, 18),
-    (v_uid, 'Fuel (Audi Q5 + EV charging)', 100.00, 19),
-    (v_uid, 'Coffee & Pastries', 80.00, 20),
-    (v_uid, 'Subscriptions', 50.00, 21)
+    (v_uid, 'Entertainment & Leisure', 100.00, 18),
+    (v_uid, 'Utilities (water/waste/grid w/ solar+bat)', 100.00, 19),
+    (v_uid, 'Fuel (Audi Q5 + EV charging)', 100.00, 20),
+    (v_uid, 'Coffee & Pastries', 80.00, 21),
+    (v_uid, 'Subscriptions', 50.00, 22)
   on conflict (user_id, category) do nothing;
 
   -- Default internal-transfer exclusion rules (priority 10..20 run before merchant rules)
