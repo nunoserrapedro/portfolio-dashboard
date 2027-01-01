@@ -43,6 +43,8 @@ interface Props {
 }
 
 const EXCLUDED_OPTION = '__EXCLUDE__';
+const NEW_BUILD_WORKS_OPTION = '__NEW_BUILD_WORKS__';
+const NEW_BUILD_WORKS_REASON = 'New Build Works';
 const UNCATEGORIZED_OPTION = '__UNCATEGORIZED__';
 const INCOME_CATEGORIES = ['Income — Rental', 'Income — Other'] as const;
 
@@ -327,7 +329,9 @@ export function ExpensesTab({ privacyMode }: Props) {
     setEditingTxId(tx.id);
     setDraftCategory(
       tx.is_excluded
-        ? EXCLUDED_OPTION
+        ? tx.exclusion_reason === NEW_BUILD_WORKS_REASON
+          ? NEW_BUILD_WORKS_OPTION
+          : EXCLUDED_OPTION
         : tx.category || (tx.amount_eur > 0 ? INCOME_CATEGORIES[0] : UNCATEGORIZED_OPTION)
     );
     setApplyRuleForMerchant(false);
@@ -337,7 +341,8 @@ export function ExpensesTab({ privacyMode }: Props) {
     setSavingRow(true);
     setBannerError(null);
     try {
-      const isExclude = draftCategory === EXCLUDED_OPTION;
+      const isWorks = draftCategory === NEW_BUILD_WORKS_OPTION;
+      const isExclude = draftCategory === EXCLUDED_OPTION || isWorks;
       const targetCat =
         draftCategory === UNCATEGORIZED_OPTION || isExclude ? null : draftCategory;
 
@@ -345,7 +350,11 @@ export function ExpensesTab({ privacyMode }: Props) {
         tx,
         targetCategory: targetCat,
         markExcluded: isExclude,
-        exclusionReason: isExclude ? 'Excluded Transfer' : null,
+        exclusionReason: isWorks
+          ? NEW_BUILD_WORKS_REASON
+          : isExclude
+          ? 'Excluded Transfer'
+          : null,
         applyRuleForMerchant,
       });
 
@@ -376,7 +385,9 @@ export function ExpensesTab({ privacyMode }: Props) {
           const tx = txById.get(s.tx_id);
           if (!tx) return null;
           const draftChoice = s.mark_excluded
-            ? EXCLUDED_OPTION
+            ? s.exclusion_reason === NEW_BUILD_WORKS_REASON
+              ? NEW_BUILD_WORKS_OPTION
+              : EXCLUDED_OPTION
             : s.category || UNCATEGORIZED_OPTION;
           const hasProposal = s.mark_excluded || Boolean(s.category);
           return {
@@ -410,16 +421,21 @@ export function ExpensesTab({ privacyMode }: Props) {
     try {
       const res = await applyAiSuggestions({
         userId: session.user.id,
-        items: chosen.map((d) => ({
-          tx_id: d.tx_id,
-          category: d.draftChoice === EXCLUDED_OPTION ? null : d.draftChoice,
-          mark_excluded: d.draftChoice === EXCLUDED_OPTION,
-          exclusion_reason:
-            d.draftChoice === EXCLUDED_OPTION
+        items: chosen.map((d) => {
+          const isWorks = d.draftChoice === NEW_BUILD_WORKS_OPTION;
+          const isExclude = d.draftChoice === EXCLUDED_OPTION || isWorks;
+          return {
+            tx_id: d.tx_id,
+            category: isExclude ? null : d.draftChoice,
+            mark_excluded: isExclude,
+            exclusion_reason: isWorks
+              ? NEW_BUILD_WORKS_REASON
+              : isExclude
               ? d.exclusion_reason || 'Excluded Transfer'
               : null,
-          pattern: d.suggested_pattern || d.merchant_name,
-        })),
+            pattern: d.suggested_pattern || d.merchant_name,
+          };
+        }),
         saveRules: aiSaveRules,
       });
       setAiModalOpen(false);
@@ -438,7 +454,7 @@ export function ExpensesTab({ privacyMode }: Props) {
     }
   };
 
-  // Aggregated metrics (outflows only for spend, inflows tracked separately, transfers excluded)
+  // Aggregated metrics (outflows only for spend, inflows & New Build Works tracked separately, transfers excluded)
   const analytics = useMemo(() => {
     const monthsElapsed = Math.max(1, Number(monthYm.split('-')[1]) || 1);
     const periodTxs = periodMode === 'YTD' ? ytdTransactions : transactions;
@@ -447,6 +463,14 @@ export function ExpensesTab({ privacyMode }: Props) {
     const totalInflows = activeTxs
       .filter((t) => t.amount_eur > 0)
       .reduce((sum, t) => sum + t.amount_eur, 0);
+    const totalNewBuildWorks = periodTxs
+      .filter(
+        (t) =>
+          t.is_excluded &&
+          t.exclusion_reason === NEW_BUILD_WORKS_REASON &&
+          t.amount_eur < 0
+      )
+      .reduce((sum, t) => sum + Math.abs(t.amount_eur), 0);
 
     const spendByCategory = new Map<string, number>();
     let uncategorizedCount = 0;
@@ -547,6 +571,7 @@ export function ExpensesTab({ privacyMode }: Props) {
       annualTotalBudget,
       totalActualSpend,
       totalInflows,
+      totalNewBuildWorks,
       totalBudget,
       varianceEur,
       variancePct,
@@ -561,16 +586,20 @@ export function ExpensesTab({ privacyMode }: Props) {
     const q = searchQuery.trim().toLowerCase();
     const source = periodMode === 'YTD' ? ytdTransactions : transactions;
     return source.filter((tx) => {
-      if (!showExcluded && tx.is_excluded) return false;
-      if (flowFilter === 'EXPENSES' && tx.amount_eur >= 0) return false;
-      if (flowFilter === 'INCOME' && tx.amount_eur <= 0) return false;
-      if (categoryFilter === UNCATEGORIZED_OPTION) {
-        if (tx.amount_eur >= 0 || tx.category || tx.is_excluded) return false;
-      } else if (categoryFilter !== 'ALL') {
-        if (tx.category !== categoryFilter) return false;
+      if (categoryFilter === NEW_BUILD_WORKS_OPTION) {
+        if (!tx.is_excluded || tx.exclusion_reason !== NEW_BUILD_WORKS_REASON) return false;
+      } else {
+        if (!showExcluded && tx.is_excluded) return false;
+        if (flowFilter === 'EXPENSES' && tx.amount_eur >= 0) return false;
+        if (flowFilter === 'INCOME' && tx.amount_eur <= 0) return false;
+        if (categoryFilter === UNCATEGORIZED_OPTION) {
+          if (tx.amount_eur >= 0 || tx.category || tx.is_excluded) return false;
+        } else if (categoryFilter !== 'ALL') {
+          if (tx.category !== categoryFilter) return false;
+        }
       }
       if (q) {
-        const text = `${tx.merchant_name} ${tx.description} ${tx.category || ''}`.toLowerCase();
+        const text = `${tx.merchant_name} ${tx.description} ${tx.category || ''} ${tx.exclusion_reason || ''}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       return true;
@@ -907,18 +936,34 @@ export function ExpensesTab({ privacyMode }: Props) {
                   } budget`
                 : 'No budget rows'}
             </span>
-            {analytics.totalInflows > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  setFlowFilter((prev) => (prev === 'INCOME' ? 'ALL' : 'INCOME'))
-                }
-                className={`px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900 shrink-0 ${moneyCls}`}
-                title="Click to filter income inflows"
-              >
-                +{fmtEur(analytics.totalInflows)} in
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {analytics.totalNewBuildWorks > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCategoryFilter((prev) =>
+                      prev === NEW_BUILD_WORKS_OPTION ? 'ALL' : NEW_BUILD_WORKS_OPTION
+                    )
+                  }
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-900 shrink-0 ${moneyCls}`}
+                  title="Click to view New Build Works capital payments (excluded from FIRE)"
+                >
+                  Works: {fmtEur(analytics.totalNewBuildWorks)}
+                </button>
+              )}
+              {analytics.totalInflows > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFlowFilter((prev) => (prev === 'INCOME' ? 'ALL' : 'INCOME'))
+                  }
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900 shrink-0 ${moneyCls}`}
+                  title="Click to filter income inflows"
+                >
+                  +{fmtEur(analytics.totalInflows)} in
+                </button>
+              )}
+            </div>
           </div>
         </article>
 
@@ -1380,6 +1425,9 @@ export function ExpensesTab({ privacyMode }: Props) {
                       </option>
                     ))}
                   </optgroup>
+                  <optgroup label="Capital (Excl. FIRE)">
+                    <option value={NEW_BUILD_WORKS_OPTION}>New Build Works</option>
+                  </optgroup>
                 </select>
               </div>
 
@@ -1477,6 +1525,7 @@ export function ExpensesTab({ privacyMode }: Props) {
                               </option>
                             ))}
                           </optgroup>
+                          <option value={NEW_BUILD_WORKS_OPTION}>New Build Works (Capital · Excl. FIRE)</option>
                           <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
                         </select>
 
@@ -1601,7 +1650,8 @@ export function ExpensesTab({ privacyMode }: Props) {
                                     </option>
                                   ))}
                                 </optgroup>
-                                <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
+                                <option value={NEW_BUILD_WORKS_OPTION}>New Build Works (Capital · Excl. FIRE)</option>
+                          <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
                               </select>
 
                               <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
@@ -1956,7 +2006,8 @@ export function ExpensesTab({ privacyMode }: Props) {
                           </option>
                         ))}
                       </optgroup>
-                      <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
+                      <option value={NEW_BUILD_WORKS_OPTION}>New Build Works (Capital · Excl. FIRE)</option>
+                          <option value={EXCLUDED_OPTION}>Exclude (Internal Transfer)</option>
                     </select>
                   </div>
                 ))
