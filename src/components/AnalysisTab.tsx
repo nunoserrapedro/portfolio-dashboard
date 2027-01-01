@@ -44,7 +44,8 @@ export function AnalysisTab({
     .filter((h) => h.weightPct >= 10)
     .sort((a, b) => b.weightPct - a.weightPct);
 
-  // Build live data-hygiene / action items
+  const firstPositivePhase = computed.firePhases.find((p) => p.withLiquidDrawdownEur >= 0);
+
   const actions: Array<{
     id: string;
     severity: 'warn' | 'info' | 'ok';
@@ -60,7 +61,7 @@ export function AnalysisTab({
       severity: 'warn',
       title: 'Sheet Allocation % of Liquid formula omits rows 41–42',
       detail:
-        'Column C on your Dashboard tab currently filters ROW()<=40, hiding Bitcoin & Cash from "% of liquid". The web app fixes this automatically, and you can patch those 4 formula cells in your Sheet in one click.',
+        'Column C on your Dashboard tab filters ROW()<=40, hiding Bitcoin & Cash from "% of liquid". Patch those 4 formula cells in one click.',
       ctaLabel: 'Fix Sheet Formula',
       onCta: onFixLiquidFormula,
     });
@@ -72,7 +73,7 @@ export function AnalysisTab({
       severity: 'info',
       title: 'Start monthly Net Worth tracking',
       detail:
-        'Your spreadsheet currently stores today’s snapshot only. Create a History tab and log today’s baseline so your dashboard plots Net Worth and Liquid wealth over time.',
+        'Create a History tab and log today’s baseline so your dashboard plots Net Worth and Liquid wealth over time.',
       ctaLabel: 'Log First Snapshot',
       onCta: onLogSnapshot,
     });
@@ -86,6 +87,15 @@ export function AnalysisTab({
       detail: `Easily covered by your ${fmtEur(data.cashBrokersEur)} cash at brokers (${(
         computed.totalAvailableLiquid / Math.max(1, computed.totalNearTermNeeds)
       ).toFixed(1)}× total liquid coverage).`,
+    });
+  }
+
+  if (data.fire.tuitionOverstatementEur > 0) {
+    actions.push({
+      id: 'tuition-capital',
+      severity: 'ok',
+      title: `School step-down avoids ${fmtCompactEur(data.fire.tuitionOverstatementEur)} in overstated FIRE capital`,
+      detail: `Only ${fmtEur(data.fire.totalRemainingTuitionCashEur)} in remaining private tuition cash is needed before steady state — compared to ${fmtEur(data.fire.impliedPermanentCapitalEur)} if capitalized forever at ${(data.fire.drawdownRate * 100).toFixed(0)}% SWR.`,
     });
   }
 
@@ -108,16 +118,7 @@ export function AnalysisTab({
       id: 'stale-dates',
       severity: 'info',
       title: 'Periodic manual balances to review quarterly',
-      detail: `Last noted dates in your Sheet: ${staleDates.join(' · ')}. Use "Update Balances" whenever you refresh mortgage principal or pension statements.`,
-    });
-  }
-
-  if (actions.length === 0) {
-    actions.push({
-      id: 'all-clean',
-      severity: 'ok',
-      title: 'All portfolio checks look healthy',
-      detail: 'No missing formulas, cash gaps, or hygiene issues detected.',
+      detail: `Last noted dates in your Sheet: ${staleDates.join(' · ')}. Use "Update" whenever you refresh mortgage principal or pension statements.`,
     });
   }
 
@@ -174,20 +175,29 @@ export function AnalysisTab({
 
           <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-4 space-y-1.5">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              2 · Monthly FIRE Cashflow
+              2 · FIRE Trajectory
             </div>
             <p className="text-slate-800 dark:text-slate-200 leading-relaxed">
-              Passive income (
+              Today&apos;s rent + {(data.fire.drawdownRate * 100).toFixed(0)}% liquid drawdown (
               <strong className={moneyCls}>{fmtEur(computed.fireMonthlyIncomeTotal)}/mo</strong>)
-              covers <strong className="tabular-nums">{computed.fireCoveragePct.toFixed(1)}%</strong>{' '}
-              of your current budget (
+              covers{' '}
+              <strong className="tabular-nums">{computed.fireCoveragePct.toFixed(1)}%</strong> of
+              expenses (
               <strong className={moneyCls}>
                 {fmtEur(computed.fireMonthlyExpensesEffective)}/mo
               </strong>
               ).{' '}
-              {data.fire.mortgageMonthlyExpense > 0 && (
+              {firstPositivePhase ? (
                 <>
-                  Once mortgages are paid off, monthly cashflow shifts to{' '}
+                  Cashflow turns positive (
+                  <strong className={`text-emerald-600 dark:text-emerald-400 ${moneyCls}`}>
+                    {fmtEurSigned(firstPositivePhase.withLiquidDrawdownEur)}/mo
+                  </strong>
+                  ) at <strong>{firstPositivePhase.label}</strong>.
+                </>
+              ) : (
+                <>
+                  Clearing mortgages shifts cashflow to{' '}
                   <strong className={`text-emerald-600 dark:text-emerald-400 ${moneyCls}`}>
                     {fmtEurSigned(computed.firePostMortgageSurplus)}/mo
                   </strong>

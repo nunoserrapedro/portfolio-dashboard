@@ -20,6 +20,17 @@ export function fmtUsd(n: number): string {
   return `$${Math.round(n).toLocaleString('en-US')}`;
 }
 
+export interface ComputedPhase {
+  label: string;
+  kidsCount: number;
+  tuitionMonthlyEur: number;
+  expensesMonthlyEur: number;
+  rentOnlyGapEur: number;
+  withLiquidDrawdownEur: number;
+  monthsInPhase: number;
+  remainingTuitionCashEur: number;
+}
+
 export interface ComputedMetrics {
   isModified: boolean;
   otherStocks: number;
@@ -47,12 +58,17 @@ export interface ComputedMetrics {
   totalLiquidAll: number;
   nwDelta: number;
   gapDelta: number;
-  // FIRE monthly metrics
+  // FIRE monthly metrics (aligned with Dashboard Section 4)
   fireMonthlyIncomeBase: number;
-  fireMonthlyDrawdown: number;
+  fireMonthlyLiquidDrawdown: number;
   fireMonthlyIncomeTotal: number;
   fireMonthlyExpensesEffective: number;
+  fireRentOnlySurplus: number;
   fireMonthlySurplus: number;
   fireCoveragePct: number;
+  fireRentOnlyCoveragePct: number;
   firePostMortgageSurplus: number;
+  fireSteadyStateSurplus: number;
+  fireSteadyStateCoveragePct: number;
+  firePhases: ComputedPhase[];
 }

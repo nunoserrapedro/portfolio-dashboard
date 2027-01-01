@@ -40,7 +40,7 @@ export function OverviewTab({
   const fireTone =
     computed.fireMonthlySurplus >= 0
       ? 'emerald'
-      : computed.fireCoveragePct >= 90
+      : computed.fireCoveragePct >= 85
       ? 'amber'
       : 'rose';
   const fireTextCls =
@@ -55,6 +55,27 @@ export function OverviewTab({
       : fireTone === 'amber'
       ? 'bg-amber-500'
       : 'bg-rose-500';
+
+  const steadyTone =
+    computed.fireSteadyStateSurplus >= 0
+      ? 'emerald'
+      : computed.fireSteadyStateCoveragePct >= 90
+      ? 'amber'
+      : 'rose';
+  const steadyTextCls =
+    steadyTone === 'emerald'
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : steadyTone === 'amber'
+      ? 'text-amber-600 dark:text-amber-400'
+      : 'text-rose-600 dark:text-rose-400';
+  const steadyBgCls =
+    steadyTone === 'emerald'
+      ? 'bg-emerald-500'
+      : steadyTone === 'amber'
+      ? 'bg-amber-500'
+      : 'bg-rose-500';
+
+  const lastPhase = computed.firePhases[computed.firePhases.length - 1];
 
   return (
     <div className="space-y-5">
@@ -84,7 +105,8 @@ export function OverviewTab({
               Post-Works Liquid
             </span>
             <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
-              {computed.worksEarmarkPct.toFixed(0)}% works cash
+              {(data.fire.drawdownRate * 100).toFixed(0)}% ={' '}
+              <span className={moneyCls}>{fmtEur(computed.fireMonthlyLiquidDrawdown)}/mo</span>
             </span>
           </div>
           <div className={`text-2xl font-semibold tracking-tight tabular-nums ${moneyCls}`}>
@@ -130,7 +152,7 @@ export function OverviewTab({
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Monthly FIRE
+              FIRE (Rent + {(data.fire.drawdownRate * 100).toFixed(0)}%)
             </span>
             <span
               className={`text-xs font-semibold tabular-nums px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 ${fireTextCls}`}
@@ -144,8 +166,15 @@ export function OverviewTab({
             {fmtEurSigned(computed.fireMonthlySurplus)}/mo
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            <span className={moneyCls}>{fmtEur(computed.fireMonthlyIncomeTotal)}</span> in ·{' '}
-            <span className={moneyCls}>{fmtEur(computed.fireMonthlyExpensesEffective)}</span> out
+            Rent-only: <span className={moneyCls}>{fmtEurSigned(computed.fireRentOnlySurplus)}</span>
+            {lastPhase ? (
+              <>
+                {' · '}Steady:{' '}
+                <strong className={`${steadyTextCls} ${moneyCls}`}>
+                  {fmtEurSigned(computed.fireSteadyStateSurplus)}
+                </strong>
+              </>
+            ) : null}
           </div>
         </article>
       </section>
@@ -165,12 +194,11 @@ export function OverviewTab({
               onClick={() => onNavigate('fire')}
               className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
             >
-              Open What-If <ArrowRight className="w-3.5 h-3.5" />
+              School Timeline &amp; What-If <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           <div className="space-y-4">
-            {/* Works Runway */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs tabular-nums">
                 <span className="font-medium text-slate-700 dark:text-slate-300">
@@ -191,7 +219,6 @@ export function OverviewTab({
               </div>
             </div>
 
-            {/* Debt-Free Target */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs tabular-nums">
                 <span className="font-medium text-slate-700 dark:text-slate-300">
@@ -212,27 +239,56 @@ export function OverviewTab({
               </div>
             </div>
 
-            {/* Monthly FIRE */}
             {data.fire.totalMonthlyExpenses > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs tabular-nums">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">
-                    FIRE · Passive Income Coverage
-                  </span>
-                  <span className={`font-semibold ${fireTextCls}`}>
-                    {computed.fireCoveragePct.toFixed(1)}%{' '}
-                    <span className="font-normal">
-                      (<span className={moneyCls}>{fmtEurSigned(computed.fireMonthlySurplus)}/mo</span>)
+              <>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs tabular-nums">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      FIRE Today · Rent + {(data.fire.drawdownRate * 100).toFixed(0)}% Liquid
                     </span>
-                  </span>
+                    <span className={`font-semibold ${fireTextCls}`}>
+                      {computed.fireCoveragePct.toFixed(1)}%{' '}
+                      <span className="font-normal">
+                        (<span className={moneyCls}>{fmtEurSigned(computed.fireMonthlySurplus)}/mo</span>)
+                      </span>
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-200 ${fireBgCls}`}
+                      style={{ width: `${Math.min(100, Math.max(0, computed.fireCoveragePct))}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-200 ${fireBgCls}`}
-                    style={{ width: `${Math.min(100, Math.max(0, computed.fireCoveragePct))}%` }}
-                  />
-                </div>
-              </div>
+
+                {lastPhase && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs tabular-nums">
+                      <span className="font-medium text-slate-700 dark:text-slate-300 truncate pr-2">
+                        FIRE Steady State · Post-Tuition
+                      </span>
+                      <span className={`font-semibold shrink-0 ${steadyTextCls}`}>
+                        {computed.fireSteadyStateCoveragePct.toFixed(1)}%{' '}
+                        <span className="font-normal">
+                          (
+                          <span className={moneyCls}>
+                            {fmtEurSigned(computed.fireSteadyStateSurplus)}/mo
+                          </span>
+                          )
+                        </span>
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-200 ${steadyBgCls}`}
+                        style={{
+                          width: `${Math.min(100, Math.max(0, computed.fireSteadyStateCoveragePct))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </article>
@@ -268,7 +324,6 @@ export function OverviewTab({
                     </>
                   ) : (
                     <>
-                      Only{' '}
                       <strong className={moneyCls}>
                         {fmtEur(Math.abs(computed.longTermSurplus))}
                       </strong>{' '}
@@ -283,18 +338,26 @@ export function OverviewTab({
 
               {data.fire.totalMonthlyExpenses > 0 && (
                 <li className="flex items-start gap-2">
-                  <span className={`w-1.5 h-1.5 rounded-full mt-2 shrink-0 ${fireBgCls}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full mt-2 shrink-0 ${steadyBgCls}`} />
                   <span>
-                    Passive rent covers{' '}
-                    <strong>{computed.fireCoveragePct.toFixed(1)}%</strong> of monthly costs now
-                    {data.fire.mortgageMonthlyExpense > 0 ? (
+                    Rent + {(data.fire.drawdownRate * 100).toFixed(0)}% liquid drawdown brings the
+                    monthly gap to{' '}
+                    <strong className={`${fireTextCls} ${moneyCls}`}>
+                      {fmtEurSigned(computed.fireMonthlySurplus)}/mo
+                    </strong>{' '}
+                    today and reaches{' '}
+                    <strong className={`${steadyTextCls} ${moneyCls}`}>
+                      {fmtEurSigned(computed.fireSteadyStateSurplus)}/mo
+                    </strong>{' '}
+                    in steady state
+                    {data.fire.totalRemainingTuitionCashEur > 0 ? (
                       <>
                         {' '}
-                        and turns into{' '}
-                        <strong className={`text-emerald-600 dark:text-emerald-400 ${moneyCls}`}>
-                          {fmtEurSigned(computed.firePostMortgageSurplus)}/mo
+                        (only{' '}
+                        <strong className={moneyCls}>
+                          {fmtCompactEur(data.fire.totalRemainingTuitionCashEur)}
                         </strong>{' '}
-                        once mortgages are paid off.
+                        total tuition cash remaining).
                       </>
                     ) : (
                       '.'
@@ -306,8 +369,8 @@ export function OverviewTab({
               <li className="flex items-start gap-2">
                 <span className="w-1.5 h-1.5 rounded-full mt-2 shrink-0 bg-indigo-500" />
                 <span>
-                  Liquid wealth (<strong className={moneyCls}>{fmtCompactEur(computed.totalLiquidAll)}</strong>
-                  ) is{' '}
+                  Liquid wealth (
+                  <strong className={moneyCls}>{fmtCompactEur(computed.totalLiquidAll)}</strong>) is{' '}
                   <strong>
                     {computed.totalLiquidAll > 0
                       ? ((computed.otherStocks / computed.totalLiquidAll) * 100).toFixed(0)
@@ -339,7 +402,7 @@ export function OverviewTab({
             onClick={() => onNavigate('portfolio')}
             className="w-full rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center justify-between transition-colors"
           >
-            <span>Explore Allocation, Stocks &amp; Properties</span>
+            <span>Explore Allocation, Properties, Stocks &amp; Insurance</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </article>

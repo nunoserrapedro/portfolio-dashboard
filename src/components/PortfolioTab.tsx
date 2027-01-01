@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Building2, Bitcoin, TrendingUp } from 'lucide-react';
+import { Building2, Bitcoin, TrendingUp, Shield } from 'lucide-react';
 import { PortfolioData } from '../services/portfolioSheets';
 import { AllocationCard } from './AllocationCard';
 import { ComputedMetrics, fmtCompactEur, fmtEur } from '../utils/format';
@@ -389,6 +389,75 @@ export function PortfolioTab({
           </article>
         )}
       </section>
+
+      {/* Row 4: Insurance Summary (Personal vs Company) */}
+      {data.insurance.byType.length > 0 && (
+        <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5" />
+                Protection
+              </div>
+              <h2 className="text-base font-semibold mt-0.5">Insurance Summary</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                Personal:{' '}
+                <strong className={moneyCls}>
+                  {fmtEur(data.insurance.personalAnnualEur)}/yr
+                </strong>
+              </span>
+              {data.insurance.companyAnnualEur > 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                  Company:{' '}
+                  <strong className={moneyCls}>
+                    {fmtEur(data.insurance.companyAnnualEur)}/yr
+                  </strong>
+                </span>
+              )}
+              <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold">
+                Total:{' '}
+                <span className={moneyCls}>{fmtEur(data.insurance.totalAnnualEur / 12)}/mo</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {data.insurance.byType.map((row) => (
+              <div
+                key={row.type}
+                className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {row.type}
+                  </span>
+                  <span className={`text-xs font-mono font-semibold tabular-nums ${moneyCls}`}>
+                    {fmtEur(row.totalMonthlyEur)}/mo
+                  </span>
+                </div>
+                <div className="space-y-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  <div className="flex justify-between">
+                    <span>Personal</span>
+                    <span className={`font-mono text-slate-700 dark:text-slate-300 ${moneyCls}`}>
+                      {fmtEur(row.personalAnnualEur)}/yr
+                    </span>
+                  </div>
+                  {row.companyAnnualEur > 0 && (
+                    <div className="flex justify-between">
+                      <span>Company</span>
+                      <span className={`font-mono text-slate-700 dark:text-slate-300 ${moneyCls}`}>
+                        {fmtEur(row.companyAnnualEur)}/yr
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </article>
+      )}
     </div>
   );
 }

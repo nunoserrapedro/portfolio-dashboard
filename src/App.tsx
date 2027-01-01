@@ -94,7 +94,7 @@ export default function App() {
   const [stocksPctSim, setStocksPctSim] = useState<number>(0);
   const [includeUniFund, setIncludeUniFund] = useState<boolean>(false);
   const [mortgagesPaidOff, setMortgagesPaidOff] = useState<boolean>(false);
-  const [includeDrawdown, setIncludeDrawdown] = useState<boolean>(false);
+  const [includeDrawdown, setIncludeDrawdown] = useState<boolean>(true);
 
   // Edit drawer & confirmation modal
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
@@ -133,7 +133,7 @@ export default function App() {
     setStocksPctSim(0);
     setIncludeUniFund(source.uniFundEur > 0);
     setMortgagesPaidOff(false);
-    setIncludeDrawdown(false);
+    setIncludeDrawdown(true);
   }, [data]);
 
   const syncSheet = useCallback(
@@ -184,7 +184,7 @@ export default function App() {
         setStocksPctSim(0);
         setIncludeUniFund(fresh.uniFundEur > 0);
         setMortgagesPaidOff(false);
-        setIncludeDrawdown(false);
+        setIncludeDrawdown(true);
 
         findPortfolioSpreadsheets({ interactive: false, clientId: activeClientId })
           .then((list) => {
@@ -227,7 +227,7 @@ export default function App() {
     const baseUniIncluded = data.uniFundEur > 0;
     const isUniModified = includeUniFund !== baseUniIncluded;
     const isModified =
-      isBtcModified || isStocksModified || isUniModified || mortgagesPaidOff || includeDrawdown;
+      isBtcModified || isStocksModified || isUniModified || mortgagesPaidOff || !includeDrawdown;
 
     const otherStocks = data.otherStocksEur * (1 + stocksPctSim / 100);
     const btcPersonal = isBtcModified
@@ -307,27 +307,62 @@ export default function App() {
       data.realEstateEur;
     const baseNetWorth = baseTotalAssets - totalLiabilities;
 
-    // FIRE monthly cashflow calculations
-    const fireMonthlyIncomeBase = data.fire.incomes
-      .filter((i) => !i.isDrawdown)
-      .reduce((s, i) => s + i.monthlyEur, 0) || data.fire.totalMonthlyIncome;
-    const fireMonthlyDrawdown =
-      includeDrawdown && longTermSurplus > 0
-        ? (longTermSurplus * data.fire.drawdownRate) / 12
-        : 0;
-    const fireMonthlyIncomeTotal = fireMonthlyIncomeBase + fireMonthlyDrawdown;
+    // FIRE monthly cashflow aligned with revamped Dashboard Section 4 (4% Post-Works Liquid)
+    const fireMonthlyIncomeBase =
+      data.fire.incomes
+        .filter((i) => !i.isDrawdown)
+        .reduce((s, i) => s + i.monthlyEur, 0) || data.fire.totalMonthlyIncome;
+    const fireMonthlyLiquidDrawdown =
+      Math.max(0, postWorksLiquid * data.fire.drawdownRate) / 12;
+    const fireMonthlyIncomeTotal =
+      fireMonthlyIncomeBase + (includeDrawdown ? fireMonthlyLiquidDrawdown : 0);
+    const mortgageOffset = mortgagesPaidOff ? data.fire.mortgageMonthlyExpense : 0;
     const fireMonthlyExpensesEffective = Math.max(
       0,
-      data.fire.totalMonthlyExpenses - (mortgagesPaidOff ? data.fire.mortgageMonthlyExpense : 0)
+      data.fire.totalMonthlyExpenses - mortgageOffset
     );
+    const fireRentOnlySurplus = fireMonthlyIncomeBase - fireMonthlyExpensesEffective;
     const fireMonthlySurplus = fireMonthlyIncomeTotal - fireMonthlyExpensesEffective;
     const fireCoveragePct =
       fireMonthlyExpensesEffective > 0
         ? (fireMonthlyIncomeTotal / fireMonthlyExpensesEffective) * 100
         : 100;
+    const fireRentOnlyCoveragePct =
+      fireMonthlyExpensesEffective > 0
+        ? (fireMonthlyIncomeBase / fireMonthlyExpensesEffective) * 100
+        : 100;
     const firePostMortgageSurplus =
       fireMonthlyIncomeTotal -
       Math.max(0, data.fire.totalMonthlyExpenses - data.fire.mortgageMonthlyExpense);
+
+    // Dynamic School Step-Down Phases responding to What-If sliders
+    const firePhases = data.fire.phases.map((p) => {
+      const expensesMonthlyEur = Math.max(0, p.totalExpensesMonthlyEur - mortgageOffset);
+      const rentOnlyGapEur = fireMonthlyIncomeBase - expensesMonthlyEur;
+      const withLiquidDrawdownEur = rentOnlyGapEur + fireMonthlyLiquidDrawdown;
+      return {
+        label: p.label,
+        kidsCount: p.kidsCount,
+        tuitionMonthlyEur: p.tuitionMonthlyEur,
+        expensesMonthlyEur,
+        rentOnlyGapEur,
+        withLiquidDrawdownEur,
+        monthsInPhase: p.monthsInPhase,
+        remainingTuitionCashEur: p.remainingTuitionCashEur,
+      };
+    });
+
+    const lastPhase = firePhases[firePhases.length - 1];
+    const steadyExpenses = lastPhase
+      ? lastPhase.expensesMonthlyEur
+      : Math.max(0, fireMonthlyExpensesEffective - data.fire.tuitionMonthlyExpense);
+    const fireSteadyStateSurplus = lastPhase
+      ? includeDrawdown
+        ? lastPhase.withLiquidDrawdownEur
+        : lastPhase.rentOnlyGapEur
+      : fireMonthlyIncomeTotal - steadyExpenses;
+    const fireSteadyStateCoveragePct =
+      steadyExpenses > 0 ? (fireMonthlyIncomeTotal / steadyExpenses) * 100 : 100;
 
     return {
       isModified,
@@ -357,12 +392,17 @@ export default function App() {
       nwDelta: netWorth - baseNetWorth,
       gapDelta: longTermSurplus - baseLtSurplus,
       fireMonthlyIncomeBase,
-      fireMonthlyDrawdown,
+      fireMonthlyLiquidDrawdown,
       fireMonthlyIncomeTotal,
       fireMonthlyExpensesEffective,
+      fireRentOnlySurplus,
       fireMonthlySurplus,
       fireCoveragePct,
+      fireRentOnlyCoveragePct,
       firePostMortgageSurplus,
+      fireSteadyStateSurplus,
+      fireSteadyStateCoveragePct,
+      firePhases,
     };
   }, [data, btcUsdSim, stocksPctSim, includeUniFund, mortgagesPaidOff, includeDrawdown]);
 

@@ -84,11 +84,30 @@ export interface PropertyRow {
   equityEur: number;
 }
 
+export interface InsuranceSummaryRow {
+  type: string;
+  personalAnnualEur: number;
+  personalMonthlyEur: number;
+  companyAnnualEur: number;
+  companyMonthlyEur: number;
+  totalAnnualEur: number;
+  totalMonthlyEur: number;
+}
+
+export interface InsuranceData {
+  updatedNote: string;
+  personalAnnualEur: number;
+  companyAnnualEur: number;
+  totalAnnualEur: number;
+  byType: InsuranceSummaryRow[];
+}
+
 export interface FireExpenseRow {
   name: string;
   monthlyEur: number;
   annualEur: number;
   isMortgage: boolean;
+  isTuition: boolean;
 }
 
 export interface FireIncomeRow {
@@ -96,6 +115,17 @@ export interface FireIncomeRow {
   monthlyEur: number;
   annualEur: number;
   isDrawdown: boolean;
+}
+
+export interface FirePhaseRow {
+  label: string;
+  kidsCount: number;
+  tuitionMonthlyEur: number;
+  totalExpensesMonthlyEur: number;
+  rentOnlyGapEur: number;
+  with4PctLiquidEur: number;
+  monthsInPhase: number;
+  remainingTuitionCashEur: number;
 }
 
 export interface FireData {
@@ -106,7 +136,12 @@ export interface FireData {
   totalMonthlyIncome: number;
   totalAnnualIncome: number;
   mortgageMonthlyExpense: number;
+  tuitionMonthlyExpense: number;
   drawdownRate: number;
+  phases: FirePhaseRow[];
+  totalRemainingTuitionCashEur: number;
+  impliedPermanentCapitalEur: number;
+  tuitionOverstatementEur: number;
 }
 
 export interface HistoryPoint {
@@ -179,6 +214,7 @@ export interface PortfolioData {
   pensions: PensionRow[];
   properties: PropertyRow[];
   rentalPortfolioYield: number;
+  insurance: InsuranceData;
   fire: FireData;
   // Sheet health & history
   hasHistoryTab: boolean;
@@ -295,19 +331,21 @@ export async function fetchPortfolioFromSheet(
   const mortgagesTab = findTab(titles, 'Mortgages');
   const pensionsTab = findTab(titles, 'Pensions');
   const propertiesTab = findTab(titles, 'Properties');
+  const insuranceTab = findTab(titles, 'Insurance');
   const fireTab = findTab(titles, 'FIRE');
   const historyTab = findTab(titles, 'History');
 
   const requestedRanges: Array<{ key: string; range: string }> = [
-    { key: 'dashboard', range: `${escapeTab(dashboardTab)}!A1:F46` },
+    { key: 'dashboard', range: `${escapeTab(dashboardTab)}!A1:F70` },
   ];
-  if (settingsTab) requestedRanges.push({ key: 'settings', range: `${escapeTab(settingsTab)}!A1:D10` });
-  if (holdingsTab) requestedRanges.push({ key: 'holdings', range: `${escapeTab(holdingsTab)}!A1:H40` });
-  if (cryptoTab) requestedRanges.push({ key: 'crypto', range: `${escapeTab(cryptoTab)}!A1:E16` });
+  if (settingsTab) requestedRanges.push({ key: 'settings', range: `${escapeTab(settingsTab)}!A1:D12` });
+  if (holdingsTab) requestedRanges.push({ key: 'holdings', range: `${escapeTab(holdingsTab)}!A1:H45` });
+  if (cryptoTab) requestedRanges.push({ key: 'crypto', range: `${escapeTab(cryptoTab)}!A1:E18` });
   if (mortgagesTab) requestedRanges.push({ key: 'mortgages', range: `${escapeTab(mortgagesTab)}!A1:D12` });
   if (pensionsTab) requestedRanges.push({ key: 'pensions', range: `${escapeTab(pensionsTab)}!A1:C10` });
-  if (propertiesTab) requestedRanges.push({ key: 'properties', range: `${escapeTab(propertiesTab)}!A1:H14` });
-  if (fireTab) requestedRanges.push({ key: 'fire', range: `${escapeTab(fireTab)}!A1:D35` });
+  if (propertiesTab) requestedRanges.push({ key: 'properties', range: `${escapeTab(propertiesTab)}!A1:H15` });
+  if (insuranceTab) requestedRanges.push({ key: 'insurance', range: `${escapeTab(insuranceTab)}!A1:H28` });
+  if (fireTab) requestedRanges.push({ key: 'fire', range: `${escapeTab(fireTab)}!A1:I55` });
   if (historyTab) requestedRanges.push({ key: 'history', range: `${escapeTab(historyTab)}!A1:F200` });
 
   const params = new URLSearchParams();
@@ -334,6 +372,7 @@ export async function fetchPortfolioFromSheet(
   const mortgagesRows = byKey.mortgages || [];
   const pensionsRows = byKey.pensions || [];
   const propertiesRows = byKey.properties || [];
+  const insuranceRows = byKey.insurance || [];
   const fireRows = byKey.fire || [];
   const historyRows = byKey.history || [];
 
@@ -344,7 +383,7 @@ export async function fetchPortfolioFromSheet(
   // Parse editable stock holdings
   const holdings: HoldingRow[] = [];
   if (holdingsTab) {
-    for (let r = 5; r <= Math.min(holdingsRows.length, 30); r++) {
+    for (let r = 5; r <= Math.min(holdingsRows.length, 32); r++) {
       const broker = toStr(cell(holdingsRows, r, 0));
       const ticker = toStr(cell(holdingsRows, r, 1));
       if (!broker || !ticker) continue;
@@ -395,7 +434,7 @@ export async function fetchPortfolioFromSheet(
   // Parse crypto wallet rows
   const crypto: CryptoRow[] = [];
   if (cryptoTab) {
-    for (let r = 4; r <= Math.min(cryptoRows.length, 12); r++) {
+    for (let r = 4; r <= Math.min(cryptoRows.length, 14); r++) {
       const wallet = toStr(cell(cryptoRows, r, 0));
       const earmark = toStr(cell(cryptoRows, r, 1));
       if (!wallet || !earmark) continue;
@@ -456,7 +495,7 @@ export async function fetchPortfolioFromSheet(
   // Parse properties
   const properties: PropertyRow[] = [];
   let rentalPortfolioYield = 0;
-  for (let r = 4; r <= Math.min(propertiesRows.length, 12); r++) {
+  for (let r = 4; r <= Math.min(propertiesRows.length, 13); r++) {
     const name = toStr(cell(propertiesRows, r, 0));
     if (!name) continue;
     const lower = name.toLowerCase();
@@ -486,26 +525,75 @@ export async function fetchPortfolioFromSheet(
     });
   }
 
-  // Parse FIRE tab
+  // Parse Insurance summary table dynamically
+  const insuranceByType: InsuranceSummaryRow[] = [];
+  let insPersonalAnnual = 0;
+  let insCompanyAnnual = 0;
+  let insTotalAnnual = 0;
+  let inInsSummary = false;
+  const insUpdatedNote = toStr(cell(insuranceRows, 2, 0));
+
+  for (let r = 1; r <= insuranceRows.length; r++) {
+    const colA = toStr(cell(insuranceRows, r, 0));
+    const lower = colA.toLowerCase();
+    if (!colA) continue;
+    if (lower.includes('summary by insurance type')) {
+      inInsSummary = true;
+      continue;
+    }
+    if (!inInsSummary) {
+      if (lower === 'personal') insPersonalAnnual = toNum(cell(insuranceRows, r, 6));
+      else if (lower.startsWith('company')) insCompanyAnnual = toNum(cell(insuranceRows, r, 6));
+      else if (lower.startsWith('total')) insTotalAnnual = toNum(cell(insuranceRows, r, 6));
+      continue;
+    }
+    if (lower === 'type') continue;
+    if (lower.startsWith('total')) {
+      insPersonalAnnual = toNum(cell(insuranceRows, r, 1), insPersonalAnnual);
+      insCompanyAnnual = toNum(cell(insuranceRows, r, 3), insCompanyAnnual);
+      insTotalAnnual = toNum(cell(insuranceRows, r, 5), insTotalAnnual);
+      break;
+    }
+    insuranceByType.push({
+      type: colA,
+      personalAnnualEur: toNum(cell(insuranceRows, r, 1)),
+      personalMonthlyEur: toNum(cell(insuranceRows, r, 2)),
+      companyAnnualEur: toNum(cell(insuranceRows, r, 3)),
+      companyMonthlyEur: toNum(cell(insuranceRows, r, 4)),
+      totalAnnualEur: toNum(cell(insuranceRows, r, 5)),
+      totalMonthlyEur: toNum(cell(insuranceRows, r, 6)),
+    });
+  }
+
+  // Parse revamped FIRE tab (expenses, income, school step-down phases, drawdown rate)
   const fireExpenses: FireExpenseRow[] = [];
   const fireIncomes: FireIncomeRow[] = [];
+  const firePhases: FirePhaseRow[] = [];
   let totalMonthlyExpenses = 0;
   let totalAnnualExpenses = 0;
   let totalMonthlyIncome = 0;
   let totalAnnualIncome = 0;
   let drawdownRate = 0.04;
-  let mode: 'none' | 'expenses' | 'income' = 'none';
+  let totalRemainingTuitionCashEur = 0;
+  let impliedPermanentCapitalEur = 0;
+  let tuitionOverstatementEur = 0;
+  let mode: 'none' | 'expenses' | 'income' | 'phases' = 'none';
 
   for (let r = 1; r <= fireRows.length; r++) {
     const label = toStr(cell(fireRows, r, 0));
     if (!label) continue;
     const lower = label.toLowerCase();
+
     if (lower === 'expense') {
       mode = 'expenses';
       continue;
     }
     if (lower.startsWith('income')) {
       mode = 'income';
+      continue;
+    }
+    if (lower === 'phase') {
+      mode = 'phases';
       continue;
     }
     if (lower.startsWith('total expenses')) {
@@ -520,11 +608,23 @@ export async function fetchPortfolioFromSheet(
       mode = 'none';
       continue;
     }
+    if (lower.startsWith('total remaining tuition')) {
+      totalRemainingTuitionCashEur = toNum(cell(fireRows, r, 7));
+      mode = 'none';
+      continue;
+    }
+    if (lower.includes('implied permanent capital')) {
+      tuitionOverstatementEur = toNum(cell(fireRows, r, 4));
+      impliedPermanentCapitalEur = toNum(cell(fireRows, r, 7));
+      continue;
+    }
     if (lower.includes('drawdown rate')) {
       drawdownRate = toNum(cell(fireRows, r, 1), 0.04);
       continue;
     }
-    if (lower.startsWith('surplus') || lower.startsWith('•')) continue;
+    if (lower.startsWith('surplus') || lower.startsWith('•') || lower.startsWith('fire timeline')) {
+      continue;
+    }
 
     if (mode === 'expenses') {
       const monthlyEur = toNum(cell(fireRows, r, 1));
@@ -535,6 +635,7 @@ export async function fetchPortfolioFromSheet(
           monthlyEur,
           annualEur,
           isMortgage: lower.includes('mortgage') || lower.includes('loan'),
+          isTuition: lower.includes('private school') || lower.includes('tuition'),
         });
       }
     } else if (mode === 'income') {
@@ -549,22 +650,47 @@ export async function fetchPortfolioFromSheet(
           isDrawdown,
         });
       }
+    } else if (mode === 'phases') {
+      const totalExp = toNum(cell(fireRows, r, 3));
+      if (totalExp > 0) {
+        firePhases.push({
+          label,
+          kidsCount: toNum(cell(fireRows, r, 1)),
+          tuitionMonthlyEur: toNum(cell(fireRows, r, 2)),
+          totalExpensesMonthlyEur: totalExp,
+          rentOnlyGapEur: toNum(cell(fireRows, r, 4)),
+          with4PctLiquidEur: toNum(cell(fireRows, r, 5)),
+          monthsInPhase: toNum(cell(fireRows, r, 6)),
+          remainingTuitionCashEur: toNum(cell(fireRows, r, 7)),
+        });
+      }
     }
   }
 
-  if (totalMonthlyExpenses === 0 && fireExpenses.length > 0) {
-    totalMonthlyExpenses = fireExpenses.reduce((s, e) => s + e.monthlyEur, 0);
+  // Fallback to Dashboard Section 4 if FIRE tab rows were missing
+  if (totalMonthlyExpenses === 0) {
+    totalMonthlyExpenses =
+      toNum(cell(dashRows, 50, 1)) || fireExpenses.reduce((s, e) => s + e.monthlyEur, 0);
     totalAnnualExpenses = totalMonthlyExpenses * 12;
   }
-  if (totalMonthlyIncome === 0 && fireIncomes.length > 0) {
-    totalMonthlyIncome = fireIncomes.reduce((s, i) => s + i.monthlyEur, 0);
+  if (totalMonthlyIncome === 0) {
+    totalMonthlyIncome =
+      toNum(cell(dashRows, 51, 1)) || fireIncomes.reduce((s, i) => s + i.monthlyEur, 0);
     totalAnnualIncome = totalMonthlyIncome * 12;
+  }
+  if (totalRemainingTuitionCashEur === 0) {
+    totalRemainingTuitionCashEur =
+      toNum(cell(dashRows, 62, 4)) ||
+      firePhases.reduce((s, p) => s + p.remainingTuitionCashEur, 0);
   }
 
   const mortgageMonthlyFromFire = fireExpenses
     .filter((e) => e.isMortgage)
     .reduce((s, e) => s + e.monthlyEur, 0);
   const mortgageMonthlyFromTab = mortgages.reduce((s, m) => s + m.monthlyPaymentEur, 0);
+  const tuitionMonthlyExpense = fireExpenses
+    .filter((e) => e.isTuition)
+    .reduce((s, e) => s + e.monthlyEur, 0);
 
   // Parse History tab if present
   const history: HistoryPoint[] = [];
@@ -574,7 +700,6 @@ export async function fetchPortfolioFromSheet(
       const netWorthEur = toNum(cell(historyRows, r, 1), NaN);
       if (!rawDate || !Number.isFinite(netWorthEur)) continue;
       let dateStr = String(rawDate).trim();
-      // Convert Excel/Sheets serial date if numeric
       if (typeof rawDate === 'number' && rawDate > 20000) {
         const ms = Math.round((rawDate - 25569) * 86400 * 1000);
         dateStr = new Date(ms).toISOString().slice(0, 10);
@@ -593,7 +718,6 @@ export async function fetchPortfolioFromSheet(
   const btcPersonalEur = toNum(cell(dashRows, 8, 4));
   const btcLongTermEur = toNum(cell(dashRows, 17, 4));
 
-  // Detect the % of liquid ROW()<=40 formula omission on Dashboard rows 41/42
   const b41 = toNum(cell(dashRows, 41, 1));
   const b42 = toNum(cell(dashRows, 42, 1));
   const c41 = cell(dashRows, 41, 2);
@@ -660,6 +784,13 @@ export async function fetchPortfolioFromSheet(
     pensions,
     properties,
     rentalPortfolioYield,
+    insurance: {
+      updatedNote: insUpdatedNote,
+      personalAnnualEur: insPersonalAnnual,
+      companyAnnualEur: insCompanyAnnual,
+      totalAnnualEur: insTotalAnnual,
+      byType: insuranceByType,
+    },
     fire: {
       expenses: fireExpenses,
       incomes: fireIncomes,
@@ -668,7 +799,12 @@ export async function fetchPortfolioFromSheet(
       totalMonthlyIncome,
       totalAnnualIncome,
       mortgageMonthlyExpense: mortgageMonthlyFromFire || mortgageMonthlyFromTab,
+      tuitionMonthlyExpense,
       drawdownRate,
+      phases: firePhases,
+      totalRemainingTuitionCashEur,
+      impliedPermanentCapitalEur,
+      tuitionOverstatementEur,
     },
     hasHistoryTab: Boolean(historyTab),
     history,
@@ -701,10 +837,6 @@ export async function applySheetUpdates(
   );
 }
 
-/**
- * Ensures the 'History' tab exists and appends (or updates same-day) a snapshot row.
- * Invoked ONLY after explicit user confirmation in ConfirmWriteModal.
- */
 export async function logHistorySnapshot(
   spreadsheetId: string,
   hasHistoryTab: boolean,
@@ -766,7 +898,6 @@ export async function logHistorySnapshot(
     return;
   }
 
-  // If today's date already exists, update that row in place; otherwise append
   const existingIdx = existingHistory.findIndex((h) => h.date === snapshot.date);
   const rowValues = [
     snapshot.date,

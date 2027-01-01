@@ -1,4 +1,5 @@
-import { Flame, SlidersHorizontal } from 'lucide-react';
+import { useState } from 'react';
+import { Flame, SlidersHorizontal, GraduationCap } from 'lucide-react';
 import { PortfolioData } from '../services/portfolioSheets';
 import { ComputedMetrics, fmtCompactEur, fmtEur, fmtEurSigned, fmtUsd } from '../utils/format';
 
@@ -37,6 +38,7 @@ export function FireGoalsTab({
   onToggleDrawdown,
   onResetSim,
 }: Props) {
+  const [showAllExpenses, setShowAllExpenses] = useState(false);
   const moneyCls = privacyMode ? 'privacy-blur' : '';
   const L = data.labels;
 
@@ -58,7 +60,7 @@ export function FireGoalsTab({
   const fireTone =
     computed.fireMonthlySurplus >= 0
       ? 'emerald'
-      : computed.fireCoveragePct >= 90
+      : computed.fireCoveragePct >= 85
       ? 'amber'
       : 'rose';
   const fireTextCls =
@@ -74,9 +76,10 @@ export function FireGoalsTab({
       ? 'bg-amber-500'
       : 'bg-rose-500';
 
-  const topExpenses = [...data.fire.expenses]
+  const sortedExpenses = [...data.fire.expenses]
     .filter((e) => !(mortgagesPaidOff && e.isMortgage))
     .sort((a, b) => b.monthlyEur - a.monthlyEur);
+  const visibleExpenses = showAllExpenses ? sortedExpenses : sortedExpenses.slice(0, 8);
 
   const nearTermNeeds = [
     { label: L.worksNeed, value: data.worksOutOfPocketEur },
@@ -215,7 +218,7 @@ export function FireGoalsTab({
             <div>
               <div className="text-xs font-medium">Include €90k Education</div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                Add reserve into 1B target
+                Add university reserve to 1B target
               </div>
             </div>
             <input
@@ -238,7 +241,7 @@ export function FireGoalsTab({
             </label>
             <label className="flex items-center justify-between gap-2 cursor-pointer text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800">
               <span className="text-slate-600 dark:text-slate-400">
-                + {(data.fire.drawdownRate * 100).toFixed(0)}% surplus drawdown
+                + {(data.fire.drawdownRate * 100).toFixed(0)}% post-works liquid
               </span>
               <input
                 type="checkbox"
@@ -251,14 +254,140 @@ export function FireGoalsTab({
         </div>
       </section>
 
-      {/* Monthly FIRE Cashflow Card */}
+      {/* Projected FIRE by School Phase (NEW from revamped spreadsheet!) */}
+      {computed.firePhases.length > 0 && (
+        <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-1.5">
+                <GraduationCap className="w-3.5 h-3.5" />
+                FIRE Timeline · School Step-Down
+              </div>
+              <h2 className="text-base font-semibold mt-0.5">
+                Projected Monthly Cashflow by School Phase
+              </h2>
+            </div>
+            {data.fire.totalRemainingTuitionCashEur > 0 && (
+              <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 tabular-nums">
+                Total remaining tuition:{' '}
+                <strong className={moneyCls}>
+                  {fmtEur(data.fire.totalRemainingTuitionCashEur)}
+                </strong>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            {computed.firePhases.map((phase, idx) => {
+              const effectiveGap = includeDrawdown
+                ? phase.withLiquidDrawdownEur
+                : phase.rentOnlyGapEur;
+              const isSurplus = effectiveGap >= 0;
+              const isSteady = idx === computed.firePhases.length - 1;
+              return (
+                <div
+                  key={phase.label}
+                  className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${
+                    isSurplus
+                      ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/60'
+                      : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Phase {idx + 1}
+                        {isSteady ? ' · Steady State' : ''}
+                      </span>
+                      {phase.monthsInPhase > 0 && (
+                        <span className="text-[11px] text-slate-400 tabular-nums">
+                          {phase.monthsInPhase} mo
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                      {phase.label}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 text-xs tabular-nums">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500 dark:text-slate-400">Expenses</span>
+                      <span className={`font-mono font-medium ${moneyCls}`}>
+                        {fmtEur(phase.expensesMonthlyEur)}/mo
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500 dark:text-slate-400">Rent-only</span>
+                      <span
+                        className={`font-mono ${
+                          phase.rentOnlyGapEur >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-600 dark:text-slate-300'
+                        } ${moneyCls}`}
+                      >
+                        {fmtEurSigned(phase.rentOnlyGapEur)}/mo
+                      </span>
+                    </div>
+                    <div className="flex justify-between pt-1.5 border-t border-slate-200/80 dark:border-slate-800 font-semibold">
+                      <span>With {(data.fire.drawdownRate * 100).toFixed(0)}% liquid</span>
+                      <span
+                        className={`font-mono ${
+                          phase.withLiquidDrawdownEur >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-amber-600 dark:text-amber-400'
+                        } ${moneyCls}`}
+                      >
+                        {fmtEurSigned(phase.withLiquidDrawdownEur)}/mo
+                      </span>
+                    </div>
+                    {phase.remainingTuitionCashEur > 0 && (
+                      <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>Tuition cash</span>
+                        <span className={`font-mono ${moneyCls}`}>
+                          {fmtEur(phase.remainingTuitionCashEur)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {data.fire.impliedPermanentCapitalEur > 0 && (
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+              <span>
+                Treating tuition as permanent @ {(data.fire.drawdownRate * 100).toFixed(0)}% SWR
+                implies{' '}
+                <strong className={moneyCls}>
+                  {fmtCompactEur(data.fire.impliedPermanentCapitalEur)}
+                </strong>{' '}
+                vs. actual remaining cash{' '}
+                <strong className={moneyCls}>
+                  {fmtCompactEur(data.fire.totalRemainingTuitionCashEur)}
+                </strong>
+                .
+              </span>
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                Capital saved:{' '}
+                <span className={moneyCls}>
+                  {fmtCompactEur(data.fire.tuitionOverstatementEur)}
+                </span>
+              </span>
+            </div>
+          )}
+        </article>
+      )}
+
+      {/* Monthly FIRE Cashflow Breakdown */}
       {data.fire.totalMonthlyExpenses > 0 && (
         <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
                 <Flame className="w-3.5 h-3.5" />
-                Monthly FIRE Cashflow
+                Monthly FIRE Snapshot
               </div>
               <h2 className="text-base font-semibold mt-0.5">
                 Passive Income vs. Monthly Living Budget
@@ -276,11 +405,14 @@ export function FireGoalsTab({
           <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs tabular-nums">
               <span className="text-slate-500 dark:text-slate-400">
-                Net Monthly Passive Income vs.{' '}
-                {mortgagesPaidOff ? 'Debt-Free Expenses' : 'Current Expenses'}
+                {includeDrawdown
+                  ? `Net Rent + ${(data.fire.drawdownRate * 100).toFixed(0)}% Post-Works Liquid`
+                  : 'Net Rental Income Only'}{' '}
+                vs. {mortgagesPaidOff ? 'Debt-Free Budget' : 'Current Budget'}
               </span>
               <span className={`font-semibold ${fireTextCls} ${moneyCls}`}>
-                {fmtEur(computed.fireMonthlyIncomeTotal)} / {fmtEur(computed.fireMonthlyExpensesEffective)}
+                {fmtEur(computed.fireMonthlyIncomeTotal)} /{' '}
+                {fmtEur(computed.fireMonthlyExpensesEffective)}
               </span>
             </div>
             <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
@@ -291,7 +423,7 @@ export function FireGoalsTab({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               <span>
-                Annual passive:{' '}
+                Annual income:{' '}
                 <strong className={`text-slate-900 dark:text-slate-100 ${moneyCls}`}>
                   {fmtEur(computed.fireMonthlyIncomeTotal * 12)}/yr
                 </strong>
@@ -305,7 +437,13 @@ export function FireGoalsTab({
               {!mortgagesPaidOff && data.fire.mortgageMonthlyExpense > 0 && (
                 <span>
                   Once mortgages cleared:{' '}
-                  <strong className={`text-emerald-600 dark:text-emerald-400 ${moneyCls}`}>
+                  <strong
+                    className={`${
+                      computed.firePostMortgageSurplus >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    } ${moneyCls}`}
+                  >
                     {fmtEurSigned(computed.firePostMortgageSurplus)}/mo
                   </strong>
                 </span>
@@ -314,10 +452,9 @@ export function FireGoalsTab({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {/* Passive Income Breakdown */}
             <div className="space-y-2">
               <div className="flex justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
-                <span>Monthly Net Income</span>
+                <span>Monthly Passive Income</span>
                 <span>EUR / mo</span>
               </div>
               <div className="space-y-1.5 text-xs sm:text-sm">
@@ -331,33 +468,40 @@ export function FireGoalsTab({
                       </span>
                     </div>
                   ))}
-                {(includeDrawdown || computed.fireMonthlyDrawdown > 0) && (
+                {includeDrawdown && (
                   <div className="flex justify-between gap-2 text-indigo-600 dark:text-indigo-400">
                     <span>
-                      {(data.fire.drawdownRate * 100).toFixed(0)}% drawdown on long-term surplus
+                      {(data.fire.drawdownRate * 100).toFixed(1)}% drawdown — Post-Works Liquid
                     </span>
                     <span className={`font-mono tabular-nums font-medium ${moneyCls}`}>
-                      {fmtEur(computed.fireMonthlyDrawdown)}
+                      {fmtEur(computed.fireMonthlyLiquidDrawdown)}
                     </span>
                   </div>
                 )}
               </div>
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between text-xs sm:text-sm font-semibold">
-                <span>Total Passive Income</span>
+                <span>Total Monthly Income</span>
                 <span className={`font-mono tabular-nums ${moneyCls}`}>
                   {fmtEur(computed.fireMonthlyIncomeTotal)}
                 </span>
               </div>
             </div>
 
-            {/* Top Monthly Expenses */}
             <div className="space-y-2">
-              <div className="flex justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
-                <span>Top Monthly Expenses</span>
-                <span>EUR / mo</span>
+              <div className="flex justify-between items-center text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
+                <span>Monthly Budget ({sortedExpenses.length} items)</span>
+                {sortedExpenses.length > 8 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllExpenses((v) => !v)}
+                    className="normal-case font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    {showAllExpenses ? 'Show top 8' : `Show all ${sortedExpenses.length}`}
+                  </button>
+                )}
               </div>
-              <div className="space-y-1.5 text-xs sm:text-sm max-h-48 overflow-y-auto pr-1">
-                {topExpenses.map((exp) => (
+              <div className="space-y-1.5 text-xs sm:text-sm max-h-64 overflow-y-auto pr-1">
+                {visibleExpenses.map((exp) => (
                   <div key={exp.name} className="flex justify-between gap-2">
                     <span className="truncate text-slate-700 dark:text-slate-300">{exp.name}</span>
                     <span className={`font-mono tabular-nums font-medium shrink-0 ${moneyCls}`}>
@@ -379,7 +523,6 @@ export function FireGoalsTab({
 
       {/* Two-Horizon Goals (1A & 1B) */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* 1A */}
         <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4 shadow-sm">
           <div className="space-y-3.5">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -475,7 +618,6 @@ export function FireGoalsTab({
           </div>
         </article>
 
-        {/* 1B */}
         <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4 shadow-sm">
           <div className="space-y-3.5">
             <div className="flex flex-wrap items-start justify-between gap-2">
