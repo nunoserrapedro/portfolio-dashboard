@@ -356,7 +356,8 @@ export function ExpensesTab({ privacyMode }: Props) {
             amount_eur: tx.amount_eur,
           };
         })
-        .filter((d): d is NonNullable<typeof d> => d !== null);
+        .filter((d): d is NonNullable<typeof d> => d !== null)
+        .sort((a, b) => Math.abs(b.amount_eur) - Math.abs(a.amount_eur));
       setAiDrafts(drafts);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'AI review failed.');

@@ -74,7 +74,7 @@ Deno.serve(async (req) => {
       .eq('is_excluded', false)
       .is('category', null)
       .lt('amount_eur', 0)
-      .order('booking_date', { ascending: false })
+      .order('amount_eur', { ascending: true })
       .limit(45);
 
     if (monthYm) {
