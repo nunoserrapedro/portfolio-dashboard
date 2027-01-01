@@ -458,46 +458,58 @@ export function ExpensesTab({ privacyMode }: Props) {
       );
     }
 
-    const monthlyTotalBudget = budgets.reduce((sum, b) => sum + b.monthly_budget_eur, 0);
-    const annualTotalBudget = monthlyTotalBudget * 12;
-    const totalBudget =
-      periodMode === 'YTD' ? monthlyTotalBudget * monthsElapsed : monthlyTotalBudget;
-    const varianceEur = totalBudget - totalActualSpend; // positive = under budget
-    const variancePct = totalBudget > 0 ? (varianceEur / totalBudget) * 100 : 0;
-
     const categoryRows = budgets.map((b) => {
       const isAnnual = ANNUAL_CATEGORIES.has(b.category);
+      const isVariable = b.category.toLowerCase().startsWith('mortgages');
       const annualCap = b.monthly_budget_eur * 12;
       const ytdActual = ytdSpendByCategory.get(b.category) || 0;
       const actual = spendByCategory.get(b.category) || 0;
-      const budget =
+      const baseBudget =
         periodMode === 'YTD'
           ? isAnnual
             ? annualCap
             : b.monthly_budget_eur * monthsElapsed
           : b.monthly_budget_eur;
+      // Variable-rate mortgages track actual payments once posted so Euribor changes never show as overspend
+      const budget = isVariable && actual > 0 ? actual : baseBudget;
       const variance = budget - actual;
       const pctUsed = budget > 0 ? (actual / budget) * 100 : 0;
       return {
         category: b.category,
         budget,
+        baseBudget,
         actual,
         variance,
         pctUsed,
         isAnnual,
+        isVariable,
         annualCap,
         ytdActual,
       };
     });
 
+    const monthlyTotalBudget = budgets.reduce((sum, b) => sum + b.monthly_budget_eur, 0);
+    const annualTotalBudget = monthlyTotalBudget * 12;
+    const variableDelta = categoryRows.reduce(
+      (sum, r) => (r.isVariable && r.actual > 0 ? sum + (r.actual - r.baseBudget) : sum),
+      0
+    );
+    const totalBudget =
+      (periodMode === 'YTD' ? monthlyTotalBudget * monthsElapsed : monthlyTotalBudget) +
+      variableDelta;
+    const varianceEur = totalBudget - totalActualSpend; // positive = under budget
+    const variancePct = totalBudget > 0 ? (varianceEur / totalBudget) * 100 : 0;
+
     if (uncategorizedSpend > 0) {
       categoryRows.push({
         category: 'Uncategorized',
         budget: 0,
+        baseBudget: 0,
         actual: uncategorizedSpend,
         variance: -uncategorizedSpend,
         pctUsed: 100,
         isAnnual: false,
+        isVariable: false,
         annualCap: 0,
         ytdActual: uncategorizedSpend,
       });
@@ -1077,6 +1089,11 @@ export function ExpensesTab({ privacyMode }: Props) {
                         Annual
                       </span>
                     )}
+                    {row.isVariable && (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900 shrink-0">
+                        Variable
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-3 font-mono tabular-nums shrink-0">
                     <span className="text-slate-600 dark:text-slate-300">
@@ -1097,10 +1114,17 @@ export function ExpensesTab({ privacyMode }: Props) {
                           : 'text-emerald-600 dark:text-emerald-400'
                       } ${moneyCls}`}
                     >
-                      {fmtEurSigned(row.variance)}
+                      {row.isVariable && row.actual > 0 ? 'In line' : fmtEurSigned(row.variance)}
                     </span>
                   </div>
                 </div>
+
+                {row.isVariable && row.actual > 0 && Math.abs(row.actual - row.baseBudget) >= 1 && (
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    Auto-tracked to payment · Plan baseline:{' '}
+                    <span className={`font-mono ${moneyCls}`}>{fmtEur(row.baseBudget)}</span>
+                  </div>
+                )}
 
                 {row.isAnnual && periodMode === 'MONTH' && (
                   <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
