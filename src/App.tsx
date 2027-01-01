@@ -78,7 +78,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     if (typeof window !== 'undefined') {
       const qs = new URLSearchParams(window.location.search);
-      if (qs.get('bank_callback') === '1' || qs.get('tab') === 'expenses') {
+      if (
+        qs.get('bank_callback') === '1' ||
+        qs.get('tab') === 'expenses' ||
+        (qs.get('code') && qs.get('state'))
+      ) {
         return 'expenses';
       }
     }

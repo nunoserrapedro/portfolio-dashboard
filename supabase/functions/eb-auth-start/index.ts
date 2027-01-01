@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
     const aspspCountry = String(body.aspsp_country || 'PT').trim().toUpperCase();
     const redirectUri = (
       Deno.env.get('ENABLE_BANKING_REDIRECT_URI') ||
-      'https://nunoserrapedro.github.io/portfolio-dashboard/?bank_callback=1'
+      'https://nunoserrapedro.github.io/portfolio-dashboard/'
     ).trim();
 
     if (!aspspName || aspspCountry.length !== 2) {

@@ -148,15 +148,15 @@ export function ExpensesTab({ privacyMode }: Props) {
     }
   }, [isAuthorizedOwner, loadMonth]);
 
-  // Handle Enable Banking PSD2 OAuth redirect (?bank_callback=1&code=...&state=...)
+  // Handle Enable Banking PSD2 OAuth redirect (?code=...&state=...)
   useEffect(() => {
     if (!isAuthorizedOwner || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('bank_callback') !== '1') return;
-
     const code = params.get('code');
     const state = params.get('state');
     const ebError = params.get('error');
+    const isCallback = Boolean((code && state) || (ebError && state) || params.get('bank_callback') === '1');
+    if (!isCallback) return;
 
     // Clean callback params from address bar immediately
     const cleanUrl = `${window.location.pathname}${window.location.hash}`;
