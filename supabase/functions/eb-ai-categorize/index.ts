@@ -24,7 +24,7 @@ interface AiSuggestion {
   suggested_pattern: string;
 }
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
