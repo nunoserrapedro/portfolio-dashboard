@@ -141,8 +141,8 @@ export function OverviewTab({
           <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {computed.longTermSurplus >= 0
               ? 'Debt-free target exceeded'
-              : `+${computed.growthNeeded.toFixed(2)}% growth${
-                  computed.breakevenBtcUsd ? ` · BTC ${fmtUsd(computed.breakevenBtcUsd)}` : ''
+              : `+${computed.growthNeeded.toFixed(2)}% total liquid${
+                  computed.breakevenBtcUsd ? ` · or BTC ${fmtUsd(computed.breakevenBtcUsd)}` : ''
                 }`}
           </div>
         </article>
@@ -328,9 +328,9 @@ export function OverviewTab({
                       <strong className={moneyCls}>
                         {fmtEur(Math.abs(computed.longTermSurplus))}
                       </strong>{' '}
-                      (+{computed.growthNeeded.toFixed(2)}%) left to full debt freedom
+                      (+{computed.growthNeeded.toFixed(2)}% total liquid) left to full debt freedom
                       {computed.breakevenBtcUsd
-                        ? ` — BTC at ${fmtUsd(computed.breakevenBtcUsd)} closes it.`
+                        ? ` — or BTC alone at ${fmtUsd(computed.breakevenBtcUsd)}.`
                         : '.'}
                     </>
                   )}

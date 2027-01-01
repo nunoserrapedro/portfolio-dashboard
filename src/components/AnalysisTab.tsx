@@ -163,9 +163,9 @@ export function AnalysisTab({
                   <strong className={`text-amber-600 dark:text-amber-400 ${moneyCls}`}>
                     {fmtEur(Math.abs(computed.longTermSurplus))}
                   </strong>{' '}
-                  (+{computed.growthNeeded.toFixed(2)}% growth
+                  (+{computed.growthNeeded.toFixed(2)}% total liquid
                   {computed.breakevenBtcUsd
-                    ? ` or BTC at ${fmtUsd(computed.breakevenBtcUsd)}`
+                    ? `, or BTC alone at ${fmtUsd(computed.breakevenBtcUsd)}`
                     : ''}
                   ).
                 </>
