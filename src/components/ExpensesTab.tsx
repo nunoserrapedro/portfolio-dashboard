@@ -7,6 +7,7 @@ import {
   LogOut,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   AlertTriangle,
   CheckCircle2,
   Search,
@@ -56,6 +57,20 @@ const ANNUAL_CATEGORIES = new Set<string>([
   'Car Running Costs (Audi maint/tires/IUC/tolls)',
   'Medical & Dental',
   'Condominium (T1 + T2)',
+]);
+
+// Day-to-day discretionary categories you actively control (shown prominently at top)
+const CONTROLLABLE_CATEGORIES = new Set<string>([
+  'Groceries',
+  'Dining & Food Delivery',
+  'Travel',
+  'Shopping',
+  'Entertainment & Leisure',
+  'Fuel (Audi Q5 + EV charging)',
+  'Coffee & Pastries',
+  'Subscriptions',
+  'Other',
+  'Uncategorized',
 ]);
 
 const BANK_PRESETS = [
@@ -108,6 +123,7 @@ export function ExpensesTab({ privacyMode }: Props) {
 
   // Filters
   const [cadenceFilter, setCadenceFilter] = useState<'ALL' | 'ANNUAL' | 'MONTHLY'>('ALL');
+  const [showFixedCategories, setShowFixedCategories] = useState<boolean>(false);
   const [flowFilter, setFlowFilter] = useState<'ALL' | 'EXPENSES' | 'INCOME'>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -1045,137 +1061,252 @@ export function ExpensesTab({ privacyMode }: Props) {
           </div>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-4">
           {(() => {
             const visibleRows = analytics.categoryRows.filter((row) => {
               if (cadenceFilter === 'ANNUAL') return row.isAnnual;
               if (cadenceFilter === 'MONTHLY') return !row.isAnnual;
               return true;
             });
-            const visibleMax = Math.max(
-              1,
-              ...visibleRows.map((r) => Math.max(r.budget, r.actual))
+
+            const controllableRows = visibleRows.filter((r) =>
+              CONTROLLABLE_CATEGORIES.has(r.category)
             );
-            return visibleRows.map((row) => {
+            const fixedRows = visibleRows.filter(
+              (r) => !CONTROLLABLE_CATEGORIES.has(r.category)
+            );
+
+            const controllableActual = controllableRows.reduce((s, r) => s + r.actual, 0);
+            const controllableBudget = controllableRows.reduce((s, r) => s + r.budget, 0);
+            const controllableVar = controllableBudget - controllableActual;
+
+            const fixedActual = fixedRows.reduce((s, r) => s + r.actual, 0);
+            const fixedBudget = fixedRows.reduce((s, r) => s + r.budget, 0);
+            const fixedVar = fixedBudget - fixedActual;
+
+            const controllableMax = Math.max(
+              1,
+              ...controllableRows.map((r) => Math.max(r.budget, r.actual))
+            );
+            const fixedMax = Math.max(
+              1,
+              ...fixedRows.map((r) => Math.max(r.budget, r.actual))
+            );
+
+            const isFixedSelected = fixedRows.some((r) => r.category === categoryFilter);
+            const fixedExpanded =
+              showFixedCategories || cadenceFilter === 'ANNUAL' || isFixedSelected;
+
+            const renderCategoryCard = (
+              row: (typeof visibleRows)[number],
+              sectionMax: number
+            ) => {
               const isOver = row.actual > row.budget + 0.01;
               const isOverAnnual = row.isAnnual && row.ytdActual > row.annualCap + 0.01;
-              // In Month mode, lumpy Annual categories over the ÷12 slice show amber (seasonal) unless YTD exceeds full Annual Cap
               const isSeasonalAmber =
                 periodMode === 'MONTH' && row.isAnnual && isOver && !isOverAnnual;
               const filterKey =
                 row.category === 'Uncategorized' ? UNCATEGORIZED_OPTION : row.category;
               const isSelected = categoryFilter === filterKey;
-              const budgetW = (row.budget / visibleMax) * 100;
-              const actualW = (row.actual / visibleMax) * 100;
+              const budgetW = (row.budget / sectionMax) * 100;
+              const actualW = (row.actual / sectionMax) * 100;
+
+              return (
+                <div
+                  key={row.category}
+                  onClick={() =>
+                    setCategoryFilter((prev) => (prev === filterKey ? 'ALL' : filterKey))
+                  }
+                  className={`rounded-xl px-3 py-2.5 border transition-colors cursor-pointer space-y-1.5 ${
+                    isSelected
+                      ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-300 dark:border-indigo-700'
+                      : 'bg-slate-50/70 dark:bg-slate-950/40 border-slate-100 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                        {row.category}
+                      </span>
+                      {row.isAnnual && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-900 shrink-0">
+                          Annual
+                        </span>
+                      )}
+                      {row.isVariable && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900 shrink-0">
+                          Variable
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 font-mono tabular-nums shrink-0">
+                      <span className="text-slate-600 dark:text-slate-300">
+                        <strong className={`text-slate-900 dark:text-white ${moneyCls}`}>
+                          {fmtEur(row.actual)}
+                        </strong>{' '}
+                        / <span className={moneyCls}>{fmtEur(row.budget)}</span>
+                        {periodMode === 'YTD' && row.isAnnual ? (
+                          <span className="text-[10px] text-slate-400"> yr</span>
+                        ) : null}
+                      </span>
+                      <span
+                        className={`w-20 text-right font-semibold ${
+                          isSeasonalAmber
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : isOver
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        } ${moneyCls}`}
+                      >
+                        {row.isVariable && row.actual > 0 ? 'In line' : fmtEurSigned(row.variance)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {row.isVariable && row.actual > 0 && Math.abs(row.actual - row.baseBudget) >= 1 && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Auto-tracked to payment · Plan baseline:{' '}
+                      <span className={`font-mono ${moneyCls}`}>{fmtEur(row.baseBudget)}</span>
+                    </div>
+                  )}
+
+                  {row.isAnnual && periodMode === 'MONTH' && (
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span>
+                        YTD:{' '}
+                        <strong className={`font-mono text-slate-700 dark:text-slate-200 ${moneyCls}`}>
+                          {fmtEur(row.ytdActual)}
+                        </strong>{' '}
+                        / <span className={`font-mono ${moneyCls}`}>{fmtEur(row.annualCap)}</span> yr
+                      </span>
+                      {row.category.includes('Salesianos') && (
+                        <span className="text-[10px] text-slate-400">
+                          10-mo billing (Sep–Jun)
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Side-by-side / dual comparison horizontal bars */}
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="w-11 text-[10px] text-slate-400 uppercase">Actual</span>
+                      <div className="flex-1 h-2 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-200 ${
+                            isSeasonalAmber
+                              ? 'bg-amber-500'
+                              : isOver
+                              ? 'bg-rose-500'
+                              : 'bg-emerald-500'
+                          }`}
+                          style={{ width: `${Math.min(100, actualW)}%` }}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-11 text-[10px] text-slate-400 uppercase">
+                        {periodMode === 'YTD' && row.isAnnual ? 'Annual' : 'Budget'}
+                      </span>
+                      <div className="flex-1 h-1.5 rounded-full bg-slate-200/60 dark:bg-slate-800/60 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-slate-400 dark:bg-slate-500"
+                          style={{ width: `${Math.min(100, budgetW)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            };
 
             return (
-              <div
-                key={row.category}
-                onClick={() =>
-                  setCategoryFilter((prev) => (prev === filterKey ? 'ALL' : filterKey))
-                }
-                className={`rounded-xl px-3 py-2.5 border transition-colors cursor-pointer space-y-1.5 ${
-                  isSelected
-                    ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-300 dark:border-indigo-700'
-                    : 'bg-slate-50/70 dark:bg-slate-950/40 border-slate-100 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                      {row.category}
-                    </span>
-                    {row.isAnnual && (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-900 shrink-0">
-                        Annual
-                      </span>
-                    )}
-                    {row.isVariable && (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900 shrink-0">
-                        Variable
-                      </span>
-                    )}
+              <>
+                {/* Prominent Controllable / Discretionary Spend */}
+                {controllableRows.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                          Controllable &amp; Discretionary
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {controllableRows.length} categories
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums">
+                        <span className="text-slate-600 dark:text-slate-300">
+                          <strong className={`text-slate-900 dark:text-white ${moneyCls}`}>
+                            {fmtEur(controllableActual)}
+                          </strong>{' '}
+                          / <span className={moneyCls}>{fmtEur(controllableBudget)}</span>
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            controllableVar >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          } ${moneyCls}`}
+                        >
+                          {fmtEurSigned(controllableVar)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      {controllableRows.map((row) => renderCategoryCard(row, controllableMax))}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3 font-mono tabular-nums shrink-0">
-                    <span className="text-slate-600 dark:text-slate-300">
-                      <strong className={`text-slate-900 dark:text-white ${moneyCls}`}>
-                        {fmtEur(row.actual)}
-                      </strong>{' '}
-                      / <span className={moneyCls}>{fmtEur(row.budget)}</span>
-                      {periodMode === 'YTD' && row.isAnnual ? (
-                        <span className="text-[10px] text-slate-400"> yr</span>
-                      ) : null}
-                    </span>
-                    <span
-                      className={`w-20 text-right font-semibold ${
-                        isSeasonalAmber
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : isOver
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-emerald-600 dark:text-emerald-400'
-                      } ${moneyCls}`}
+                )}
+
+                {/* Collapsible Fixed & Committed Spend */}
+                {fixedRows.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowFixedCategories((v) => !v)}
+                      className="w-full flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors text-left"
                     >
-                      {row.isVariable && row.actual > 0 ? 'In line' : fmtEurSigned(row.variance)}
-                    </span>
-                  </div>
-                </div>
+                      <div className="flex items-center gap-1.5">
+                        <ChevronDown
+                          className={`w-4 h-4 text-slate-400 transition-transform ${
+                            fixedExpanded ? 'rotate-0' : '-rotate-90'
+                          }`}
+                        />
+                        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Fixed &amp; Committed
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {fixedRows.length} categories
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums">
+                        <span className="text-slate-600 dark:text-slate-300">
+                          <strong className={`text-slate-900 dark:text-white ${moneyCls}`}>
+                            {fmtEur(fixedActual)}
+                          </strong>{' '}
+                          / <span className={moneyCls}>{fmtEur(fixedBudget)}</span>
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            fixedVar >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                          } ${moneyCls}`}
+                        >
+                          {fmtEurSigned(fixedVar)}
+                        </span>
+                      </div>
+                    </button>
 
-                {row.isVariable && row.actual > 0 && Math.abs(row.actual - row.baseBudget) >= 1 && (
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    Auto-tracked to payment · Plan baseline:{' '}
-                    <span className={`font-mono ${moneyCls}`}>{fmtEur(row.baseBudget)}</span>
-                  </div>
-                )}
-
-                {row.isAnnual && periodMode === 'MONTH' && (
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span>
-                      YTD:{' '}
-                      <strong className={`font-mono text-slate-700 dark:text-slate-200 ${moneyCls}`}>
-                        {fmtEur(row.ytdActual)}
-                      </strong>{' '}
-                      / <span className={`font-mono ${moneyCls}`}>{fmtEur(row.annualCap)}</span> yr
-                    </span>
-                    {row.category.includes('Salesianos') && (
-                      <span className="text-[10px] text-slate-400">
-                        10-mo billing (Sep–Jun)
-                      </span>
+                    {fixedExpanded && (
+                      <div className="space-y-2">
+                        {fixedRows.map((row) => renderCategoryCard(row, fixedMax))}
+                      </div>
                     )}
                   </div>
                 )}
-
-                {/* Side-by-side / dual comparison horizontal bars */}
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="w-11 text-[10px] text-slate-400 uppercase">Actual</span>
-                    <div className="flex-1 h-2 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-200 ${
-                          isSeasonalAmber
-                            ? 'bg-amber-500'
-                            : isOver
-                            ? 'bg-rose-500'
-                            : 'bg-emerald-500'
-                        }`}
-                        style={{ width: `${Math.min(100, actualW)}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-11 text-[10px] text-slate-400 uppercase">
-                      {periodMode === 'YTD' && row.isAnnual ? 'Annual' : 'Budget'}
-                    </span>
-                    <div className="flex-1 h-1.5 rounded-full bg-slate-200/60 dark:bg-slate-800/60 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-slate-400 dark:bg-slate-500"
-                        style={{ width: `${Math.min(100, budgetW)}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
+              </>
             );
-          });
           })()}
         </div>
       </article>
